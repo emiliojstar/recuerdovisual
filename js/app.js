@@ -298,7 +298,6 @@ async function loadFichas() {
 const fichaDe = (fecha, nombre) => fichaFor(st.fichas || cache("fichas"), fecha, nombre, ymd(new Date()));
 
 // ---- MODO BODA: si hoy hay boda, Hoy se convierte en la hoja de ruta del día ----
-const EQUIPO = ["Baterías cargadas", "Tarjetas vacías y formateadas", "Objetivos y flashes", "Micrófonos", "Cargadores y powerbank", "Ficha y contactos revisados"];
 const hm = d => String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
 function bodaHoy(wed) {
   const td = ymd(new Date()), demo = location.hash === "#boda", ok = f => demo ? f >= td : f === td;
@@ -315,14 +314,14 @@ function nextStep(f) {
 }
 function modoBodaHtml(b) {
   const f = fichaDe(b.fecha, b.title), ns = b.demo ? null : nextStep(f), now = hm(new Date());
-  const done = JSON.parse(localStorage.getItem("rv_bm_" + b.fecha) || "[]"), phones = fichaPhones(f);
+  const phones = fichaPhones(f);
   const where = f && f.lugar ? f.lugar : "";
   return `<div class="bm"><div class="tag">Modo boda${b.demo ? " · vista previa" : ""}</div><h2>${esc(b.title.replace(/^boda\s+/i, ""))}</h2>
     <div class="where">${f && f.cer ? "Ceremonia " + esc(f.cer) : ""}${where ? " · " + esc(where) : ""}</div>
     ${ns ? `<div class="nextbox"><b>Siguiente</b><div id="bm-next">${esc(ns.txt)}${ns.en ? ` <small>· ${ns.en}</small>` : ""}</div></div>` : ""}
     <div class="acts">${where ? `<a href="https://maps.google.com/?daddr=${encodeURIComponent(where)}" target="_blank" rel="noopener">Ir al sitio</a>` : ""}${phones.map(([l, n]) => `<a href="tel:${esc(n.replace(/[^\d+]/g, ""))}">Llamar · ${esc(l)}</a>`).join("")}</div>
     ${f && f.horario.length ? `<h3>Horario</h3><div class="tl">${f.horario.map(x => `<div class="${!b.demo && x.h <= now ? "past" : ""}"><span>${esc(x.h)}</span>${esc(x.t)}</div>`).join("")}</div>` : `<p class="where">No hay ficha con horario para hoy en la carpeta de Drive.</p>`}
-    <h3>Equipo</h3>${EQUIPO.map((e, i) => `<div class="chk ${done.includes(i) ? "on" : ""}" data-act="bm-chk" data-i="${i}" data-f="${esc(b.fecha)}"><i></i>${esc(e)}</div>`).join("")}</div>`;
+    </div>`;
 }
 setInterval(() => { const el = document.getElementById("bm-next"); if (el && st.lastHoy && st.tab === "hoy") { const b = bodaHoy(st.lastHoy[1]); const ns = b && nextStep(fichaDe(b.fecha, b.title)); if (ns) el.innerHTML = esc(ns.txt) + (ns.en ? ` <small>· ${ns.en}</small>` : ""); } }, 30000);
 
@@ -585,7 +584,6 @@ document.addEventListener("click", async e => {
   if (act === "search") { const q = $("#q").value.trim(); return q ? viewFiles(q) : viewFiles(); }
   if (act === "fav") { const cur = st.path[st.path.length - 1]; const i = S.favs.findIndex(f => f.id === cur.id); i >= 0 ? S.favs.splice(i, 1) : S.favs.push(cur); saveS(); return viewFiles(); }
   if (act === "go") return setTab(D.t);
-  if (act === "bm-chk") { const k = "rv_bm_" + D.f, l = JSON.parse(localStorage.getItem(k) || "[]"), i = +D.i, n = l.includes(i) ? l.filter(x => x !== i) : [...l, i]; localStorage.setItem(k, JSON.stringify(n)); a.classList.toggle("on"); return; }
   if (act === "ficha") { const f = (st.fichas || cache("fichas") || []).find(x => x.id === D.id); if (f) sheet(`<h2 style="margin-top:0">${esc(f.name)}</h2><p class="muted">${esc(fmtShort(f.fecha))}</p>${fichaHtml(f, esc)}<div class="btns"><button class="ghost btn" data-act="close">Cerrar</button></div>`); return; }
   if (act === "logout") { G.logout(); return showLogin(); }
   if (act === "save-people") { try { await G.updateRow(st.sheetId, "Config", 2, { clave: "persona1", valor: $("#p1").value.trim() }); await G.updateRow(st.sheetId, "Config", 3, { clave: "persona2", valor: $("#p2").value.trim() }); st.people = [$("#p1").value.trim(), $("#p2").value.trim()].filter(Boolean); toast("Guardado"); } catch (er) { toast("Error: " + er.message); } return; }
