@@ -106,6 +106,13 @@ def run():
             # sin sesión
             ctx2 = b.new_context(viewport={"width":390,"height":844}); p2 = ctx2.new_page(); p2.goto("http://localhost:8123/"); p2.wait_for_selector("[data-act=login]")
             check(True, "Sin sesión muestra botón de Google")
+            # deslizar hacia abajo para actualizar
+            pg.click("#tabs button[data-k=hoy]"); pg.wait_for_timeout(500); pg.evaluate("window.scrollTo(0,0); window.__mark=1")
+            pg.evaluate("""()=>{const mk=(t,y)=>{const tc=new Touch({identifier:1,target:document.body,clientX:100,clientY:y});return new TouchEvent(t,{touches:t==='touchend'?[]:[tc],changedTouches:[tc],bubbles:true})};
+              dispatchEvent(mk('touchstart',100)); dispatchEvent(mk('touchmove',300)); dispatchEvent(mk('touchend',300));}""")
+            pg.wait_for_function("window.__mark===undefined", timeout=8000)
+            check(True, "Deslizar hacia abajo recarga la app")
+            pg.wait_for_selector(".ev", timeout=20000)
             # sesión larga: sin token válido, solo sid -> el servidor da uno nuevo
             WK = {"refresh":0,"exchange":0,"logout":0}
             def wk(route, request):

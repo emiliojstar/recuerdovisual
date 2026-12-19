@@ -100,3 +100,9 @@ nav.tabs button.on svg{transform:translateY(-2px) scale(1.12)}
 
 .login{text-align:center}.login .logo-full{width:min(70%,260px);margin:18px auto 8px;display:block}
 .avs{display:flex;margin-bottom:10px}.avs img{width:46px;height:46px;border-radius:50%;border:2px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.12);animation:rise .6s both}.avs img+img{margin-left:-12px;animation-delay:.12s}
+
+/* deslizar para actualizar */
+#ptr{position:fixed;top:env(safe-area-inset-top);left:50%;width:38px;height:38px;border-radius:50%;background:#fff;box-shadow:0 4px 14px rgba(80,40,30,.18);display:flex;align-items:center;justify-content:center;opacity:0;transform:translate(-50%,-46px);z-index:50;pointer-events:none}
+#ptr span{width:18px;height:18px;border:2.5px solid var(--line);border-top-color:var(--accent);border-radius:50%}
+#ptr.go span{animation:ptrspin .7s linear infinite}
+@keyframes ptrspin{to{transform:rotate(360deg)}}

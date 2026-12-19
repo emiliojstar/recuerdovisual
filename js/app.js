@@ -1,5 +1,6 @@
 import { CONFIG } from "./config.js";
 import * as G from "./google.js";
+import { initPull } from "./pull.js";
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -393,5 +394,16 @@ async function boot() {
   st.animNext = true; render();
   document.addEventListener("visibilitychange", async () => { if (document.visibilityState !== "visible") return; const t = await G.ensureToken(); if (t && !document.querySelector(".sheet")) render(); else if (!t) location.reload(); });
 }
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+// Actualización: el service worker se revisa siempre y la app se recarga sola si hay versión nueva
+if ("serviceWorker" in navigator) {
+  const had = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then(reg => {
+    const chk = () => reg.update().catch(() => {});
+    chk(); document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && chk());
+    window.__swReg = reg;
+  }).catch(() => {});
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener("controllerchange", () => { if (had && !reloaded && !document.querySelector(".sheet")) { reloaded = true; location.reload(); } });
+}
+initPull(async () => { try { await window.__swReg?.update(); } catch {} await new Promise(r => setTimeout(r, 400)); location.reload(); });
 boot();
