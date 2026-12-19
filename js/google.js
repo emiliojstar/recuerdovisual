@@ -1,0 +1,196 @@
+import { CONFIG } from "./config.js";
+
+const K_TOKEN = "rv_token";      // {access_token, expires_at}
+const K_STATE = "rv_state";
+const K_HINT = "rv_hint";        // email usado, para login_hint
+const K_SILENT = "rv_silent_try";
+
+const redirectUri = () => location.origin + location.pathname;
+
+function rand() {
+  const a = new Uint8Array(16); crypto.getRandomValues(a);
+  return [...a].map(b => b.toString(16).padStart(2, "0")).join("");
+}
+
+export function loadToken() {
+  try {
+    const t = JSON.parse(localStorage.getItem(K_TOKEN) || "null");
+    if (t && t.expires_at > Date.now() + 30000) return t.access_token;
+  } catch {}
+  return null;
+}
+
+export function hasEverLoggedIn() { return !!localStorage.getItem(K_HINT); }
+
+export function startLogin({ silent = false } = {}) {
+  const state = rand();
+  localStorage.setItem(K_STATE, state);
+  const p = new URLSearchParams({
+    client_id: CONFIG.GOOGLE_CLIENT_ID,
+    redirect_uri: redirectUri(),
+    response_type: "token",
+    scope: CONFIG.SCOPES.join(" "),
+    include_granted_scopes: "true",
+    state,
+    prompt: silent ? "none" : "select_account",
+  });
+  const hint = localStorage.getItem(K_HINT);
+  if (hint && silent) p.set("login_hint", hint);
+  location.href = "https://accounts.google.com/o/oauth2/v2/auth?" + p;
+}
+
+// Procesa el regreso desde Google. Devuelve {ok, error?}
+export function handleRedirect() {
+  if (!location.hash || location.hash.length < 2) return null;
+  const h = new URLSearchParams(location.hash.slice(1));
+  if (!h.has("access_token") && !h.has("error")) return null;
+  history.replaceState(null, "", location.pathname + location.search);
+  if (h.get("state") !== localStorage.getItem(K_STATE)) return { ok: false, error: "state" };
+  localStorage.removeItem(K_STATE);
+  if (h.has("error")) return { ok: false, error: h.get("error") };
+  const exp = Date.now() + (parseInt(h.get("expires_in") || "3600", 10) - 60) * 1000;
+  localStorage.setItem(K_TOKEN, JSON.stringify({ access_token: h.get("access_token"), expires_at: exp }));
+  sessionStorage.removeItem(K_SILENT);
+  return { ok: true };
+}
+
+export function trySilentOnce() {
+  if (sessionStorage.getItem(K_SILENT)) return false;
+  sessionStorage.setItem(K_SILENT, "1");
+  startLogin({ silent: true });
+  return true;
+}
+
+export function rememberEmail(email) { if (email) localStorage.setItem(K_HINT, email); }
+export function logout() {
+  localStorage.removeItem(K_TOKEN);
+}
+
+export class AuthError extends Error {}
+
+async function api(url, opts = {}) {
+  const token = loadToken();
+  if (!token) throw new AuthError("no-token");
+  const r = await fetch(url, {
+    ...opts,
+    headers: { Authorization: "Bearer " + token, "Content-Type": "application/json", ...(opts.headers || {}) },
+  });
+  if (r.status === 401) { localStorage.removeItem(K_TOKEN); throw new AuthError("expired"); }
+  if (r.status === 204) return null;
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error((data.error && data.error.message) || "Error " + r.status);
+  return data;
+}
+
+const CAL = "https://www.googleapis.com/calendar/v3";
+const DRV = "https://www.googleapis.com/drive/v3";
+
+export const calendarList = async () => (await api(`${CAL}/users/me/calendarList?minAccessRole=reader`)).items || [];
+
+export async function listEvents(calId, timeMin, timeMax, q) {
+  const p = new URLSearchParams({
+    timeMin: timeMin.toISOString(), timeMax: timeMax.toISOString(),
+    singleEvents: "true", orderBy: "startTime", maxResults: "250",
+  });
+  if (q) p.set("q", q);
+  return (await api(`${CAL}/calendars/${encodeURIComponent(calId)}/events?${p}`)).items || [];
+}
+export const createEvent = (calId, body) =>
+  api(`${CAL}/calendars/${encodeURIComponent(calId)}/events`, { method: "POST", body: JSON.stringify(body) });
+export const updateEvent = (calId, id, body) =>
+  api(`${CAL}/calendars/${encodeURIComponent(calId)}/events/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(body) });
+export const deleteEvent = (calId, id) =>
+  api(`${CAL}/calendars/${encodeURIComponent(calId)}/events/${encodeURIComponent(id)}`, { method: "DELETE" });
+
+const FIELDS = "nextPageToken,files(id,name,mimeType,modifiedTime,webViewLink,shortcutDetails)";
+const base = { fields: FIELDS, pageSize: "100", supportsAllDrives: "true", includeItemsFromAllDrives: "true", orderBy: "folder,name" };
+
+function qEsc(s) { return s.replace(/\\/g, "\\\\").replace(/'/g, "\\'"); }
+
+export async function driveList(folderId) {
+  const q = folderId === "shared" ? "sharedWithMe = true and trashed = false" : `'${qEsc(folderId)}' in parents and trashed = false`;
+  const p = new URLSearchParams({ ...base, q });
+  return (await api(`${DRV}/files?${p}`)).files || [];
+}
+export async function driveSearch(text) {
+  const t = qEsc(text);
+  const p = new URLSearchParams({ ...base, orderBy: "modifiedTime desc", q: `(name contains '${t}' or fullText contains '${t}') and trashed = false` });
+  return (await api(`${DRV}/files?${p}`)).files || [];
+}
+export const driveFolderName = async (id) =>
+  (await api(`${DRV}/files/${encodeURIComponent(id)}?fields=id,name,parents&supportsAllDrives=true`));
+
+// ---- Hoja de datos (ideas y tareas): solo toca el archivo que crea la propia app (scope drive.file)
+const SHEETS = "https://sheets.googleapis.com/v4/spreadsheets";
+export const SHEET_NAME = "Recuerdo Visual - Datos de la app";
+export const TABS = {
+  Ideas: ["id", "titulo", "descripcion", "estado", "etiqueta", "autor", "fecha"],
+  Tareas: ["id", "titulo", "responsable", "limite", "hecha", "creada"],
+  Config: ["clave", "valor"],
+};
+
+export async function findOrCreateSheet() {
+  const p = new URLSearchParams({
+    q: `name = '${SHEET_NAME}' and mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false`,
+    fields: "files(id,name)", pageSize: "5",
+  });
+  const found = (await api(`${DRV}/files?${p}`)).files || [];
+  if (found.length) return found[0].id;
+  const created = await api(SHEETS, {
+    method: "POST",
+    body: JSON.stringify({
+      properties: { title: SHEET_NAME, locale: "es_ES", timeZone: CONFIG.TIMEZONE },
+      sheets: Object.keys(TABS).map(t => ({ properties: { title: t } })),
+    }),
+  });
+  const id = created.spreadsheetId;
+  await api(`${SHEETS}/${id}/values:batchUpdate`, {
+    method: "POST",
+    body: JSON.stringify({
+      valueInputOption: "RAW",
+      data: Object.entries(TABS).map(([t, cols]) => ({ range: `${t}!A1`, values: [cols] })),
+    }),
+  });
+  await api(`${SHEETS}/${id}/values/Config!A2:B3?valueInputOption=RAW`, {
+    method: "PUT", body: JSON.stringify({ values: [["persona1", "Marina"], ["persona2", ""]] }),
+  });
+  return id;
+}
+
+export async function readTab(sheetId, tab) {
+  const r = await api(`${SHEETS}/${sheetId}/values/${tab}!A1:Z2000`);
+  const rows = r.values || [];
+  const head = TABS[tab];
+  return rows.slice(1).map((row, i) => {
+    const o = { _row: i + 2 };
+    head.forEach((h, j) => (o[h] = row[j] || ""));
+    return o;
+  }).filter(o => o.id || o.titulo || o.clave);
+}
+export const appendRow = (sheetId, tab, obj) =>
+  api(`${SHEETS}/${sheetId}/values/${tab}!A1:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`, {
+    method: "POST", body: JSON.stringify({ values: [TABS[tab].map(h => obj[h] ?? "")] }),
+  });
+export const updateRow = (sheetId, tab, row, obj) =>
+  api(`${SHEETS}/${sheetId}/values/${tab}!A${row}?valueInputOption=RAW`, {
+    method: "PUT", body: JSON.stringify({ values: [TABS[tab].map(h => obj[h] ?? "")] }),
+  });
+export async function clearRow(sheetId, tab, row) {
+  await api(`${SHEETS}/${sheetId}/values/${tab}!A${row}:Z${row}:clear`, { method: "POST", body: "{}" });
+}
+export const driveRecent = async () => {
+  const p = new URLSearchParams({
+    fields: "files(id,name,mimeType,modifiedTime,webViewLink)", pageSize: "8",
+    orderBy: "viewedByMeTime desc", q: "trashed = false and mimeType != 'application/vnd.google-apps.folder' and viewedByMeTime != null",
+    supportsAllDrives: "true", includeItemsFromAllDrives: "true",
+  });
+  return (await api(`${DRV}/files?${p}`)).files || [];
+};
+export async function driveContracts() {
+  const p = new URLSearchParams({
+    fields: "files(id,name,mimeType,createdTime,modifiedTime,webViewLink,parents)", pageSize: "200", orderBy: "createdTime desc",
+    q: "name contains 'contrato' and trashed = false and mimeType != 'application/vnd.google-apps.folder'",
+    supportsAllDrives: "true", includeItemsFromAllDrives: "true",
+  });
+  return (await api(`${DRV}/files?${p}`)).files || [];
+}

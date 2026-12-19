@@ -1,0 +1,119 @@
+import json, re, time, subprocess, sys
+from playwright.sync_api import sync_playwright
+from datetime import datetime, timedelta, timezone
+
+now = datetime.now()
+def iso(d): return d.astimezone().isoformat()
+def ev(i, title, days, hour, dur=1, loc="", allday=False, cal="primary"):
+    d = (now + timedelta(days=days)).replace(hour=hour, minute=0, second=0, microsecond=0)
+    if allday:
+        return {"id": f"e{i}", "summary": title, "status": "confirmed", "start": {"date": d.strftime("%Y-%m-%d")}, "end": {"date": (d+timedelta(days=1)).strftime("%Y-%m-%d")}, "location": loc}
+    return {"id": f"e{i}", "summary": title, "status": "confirmed", "start": {"dateTime": iso(d)}, "end": {"dateTime": iso(d+timedelta(hours=dur))}, "location": loc}
+EVENTS = [ev(1,"Reunión con Laura",0,12), ev(2,"Sesión preboda Ana y Pablo",1,17,2,"Almería"), ev(3,"Boda Marta y Juan",20,12,8,"Granada",), ev(4,"Videollamada Clara",2,10), ev(5,"Boda Irene y Álvaro",-200,12,8), ev(6,"Peluquero",0,18), ev(7,"Entrega galería",3,0,allday=True)]
+EVENTS_BODA = [e for e in EVENTS if "boda" in e["summary"].lower()]
+FILES = [
+ {"id":"f1","name":"02.CREATIVOS BODAS RV","mimeType":"application/vnd.google-apps.folder"},
+ {"id":"f2","name":"CONTRATO ANA Y PABLO.pdf","mimeType":"application/pdf","modifiedTime":"2026-10-27T21:36:45Z","createdTime":"2026-10-27T21:36:45Z","webViewLink":"https://drive.google.com/file/d/1"},
+ {"id":"f3","name":"CREATIVO 1-POST.jpg","mimeType":"image/jpeg","modifiedTime":"2026-11-03T12:31:35Z","webViewLink":"https://drive.google.com/file/d/2"},
+]
+CONTRACTS = [dict(FILES[1]), {"id":"c2","name":"Contrato Lucía y Daniel Firmado.pdf","mimeType":"application/pdf","createdTime":"2025-09-20T11:09:57Z","modifiedTime":"2025-09-20T11:09:57Z","webViewLink":"https://drive.google.com/file/d/3"}]
+state = {"created": [], "sheet": {"Ideas": [], "Tareas": [], "Config": [["persona1","Marina"],["persona2",""]]}, "patched": 0}
+
+def handle(route, request):
+    u = request.url; m = request.method
+    def j(o, code=200): route.fulfill(status=code, content_type="application/json", body=json.dumps(o), headers={"access-control-allow-origin":"*","access-control-allow-headers":"*","access-control-allow-methods":"*"})
+    if m == "OPTIONS": return j({})
+    if "calendarList" in u: return j({"items":[{"id":"primary","summary":"Recuerdo Visual","backgroundColor":"#b5655a","accessRole":"owner","primary":True}]})
+    if "/events" in u and m == "GET":
+        q = re.search(r"[?&]q=([^&]*)", u)
+        items = EVENTS_BODA if q else EVENTS
+        return j({"items": items + state["created"] if not q else items})
+    if "/events" in u and m == "POST":
+        b = json.loads(request.post_data); b["id"] = "new%d" % len(state["created"]); b["status"]="confirmed"; state["created"].append(b); return j(b)
+    if "/events/" in u and m in ("PUT","DELETE"): return j({}, 200 if m=="PUT" else 204) if m=="PUT" else route.fulfill(status=204, headers={"access-control-allow-origin":"*"})
+    if "sheets.googleapis.com" in u:
+        if m == "POST" and u.endswith("/spreadsheets"): return j({"spreadsheetId":"SH1"})
+        mm = re.search(r"/values/(\w+)!A1:append", u)
+        if mm: state["sheet"][mm.group(1)].append(json.loads(request.post_data)["values"][0]); return j({})
+        mm = re.search(r"/values/(\w+)!A1:Z2000", u)
+        if mm:
+            heads = {"Ideas":["id","titulo","descripcion","estado","etiqueta","autor","fecha"],"Tareas":["id","titulo","responsable","limite","hecha","creada"],"Config":["clave","valor"]}
+            return j({"values":[heads[mm.group(1)]] + state["sheet"][mm.group(1)]})
+        mm = re.search(r"/values/(\w+)!A(\d+)\?valueInputOption", u)
+        if mm and m == "PUT":
+            t, r = mm.group(1), int(mm.group(2)); rows = state["sheet"][t]; v = json.loads(request.post_data)["values"][0]
+            if r-2 < len(rows): rows[r-2] = v
+            state["patched"] += 1; return j({})
+        return j({})
+    if "/drive/v3/files" in u:
+        if "spreadsheet" in u and "name+%3D" in u or "application%2Fvnd.google-apps.spreadsheet" in u: return j({"files":[]}) if not state.get("sheetmade") else j({"files":[{"id":"SH1"}]})
+        if "viewedByMeTime" in u: return j({"files":FILES[1:]})
+        if "contrato" in u: return j({"files":CONTRACTS})
+        return j({"files":FILES})
+    return j({})
+
+PG=[None]
+def until(f, t=8):
+    e=time.time()+t
+    while time.time()<e:
+        if f(): return True
+        PG[0].wait_for_timeout(200)
+    return False
+
+def run():
+    srv = subprocess.Popen([sys.executable,"-m","http.server","8123","-d","."], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); time.sleep(1)
+    errs = []; fails = []
+    def check(c, msg):
+        print(("OK  " if c else "FAIL"), msg)
+        if not c: fails.append(msg)
+    try:
+        with sync_playwright() as p:
+            b = p.chromium.launch(); ctx = b.new_context(viewport={"width":390,"height":844}, device_scale_factor=2)
+            ctx.add_init_script("localStorage.setItem('rv_token', JSON.stringify({access_token:'x', expires_at: Date.now()+3600000}));")
+            ctx.route(re.compile(r"https://(www\.googleapis\.com|sheets\.googleapis\.com)/.*"), handle)
+            pg = ctx.new_page(); PG[0]=pg; pg.on("pageerror", lambda e: errs.append(str(e))); pg.on("console", lambda m: m.type=="error" and errs.append(m.text))
+            pg.goto("http://localhost:8123/"); pg.wait_for_selector(".ev", timeout=20000); pg.wait_for_timeout(1500)
+            t = pg.inner_text("#main")
+            check("Reunión con Laura" in t and "Peluquero" in t, "Hoy muestra eventos de hoy")
+            check("Próxima boda" in t and "Marta y Juan" in t, "Hoy muestra la próxima boda con cuenta atrás")
+            pg.screenshot(path="/tmp/rv_hoy.png")
+            pg.click("#tabs button[data-k=cal]"); pg.wait_for_selector(".month .d")
+            check(pg.locator(".month .d .dots i").count() > 0, "Calendario pinta puntos de colores")
+            pg.screenshot(path="/tmp/rv_cal.png")
+            pg.click("[data-act=new-ev]"); pg.fill("#f-t","Prueba nueva"); pg.click("#f-save"); until(lambda: len(state["created"])>=1)
+            check(len(state["created"]) == 1 and state["created"][0]["summary"] == "Prueba nueva", "Crear evento envía POST a Google")
+            check(state["created"][0]["start"].get("timeZone") == "Europe/Madrid", "Evento con zona horaria Europe/Madrid")
+            pg.click("#tabs button[data-k=bodas]"); pg.wait_for_selector("[data-act=boda]")
+            check("Marta y Juan" in pg.inner_text("#main") and "Irene y Álvaro" in pg.inner_text("#main"), "Bodas: futuras y pasadas")
+            pg.screenshot(path="/tmp/rv_bodas.png")
+            pg.click("#tabs button[data-k=files]"); pg.wait_for_selector("text=Mi unidad")
+            pg.click("text=Mi unidad"); pg.wait_for_selector(".file")
+            check("CONTRATO ANA" in pg.inner_text("#main"), "Archivos lista una carpeta")
+            pg.click("text=02.CREATIVOS BODAS RV"); pg.wait_for_selector("[data-act=fav]"); pg.click("[data-act=fav]"); check("Fijada" in pg.inner_text("#main"), "Fijar carpeta")
+            pg.click("#tabs button[data-k=mas]"); pg.click("text=Contratos"); pg.wait_for_selector(".cgroup")
+            tt = pg.inner_text("#main"); check("2026" in tt and "2025" in tt, "Contratos agrupados por año")
+            pg.screenshot(path="/tmp/rv_contratos.png")
+            state["sheetmade"] = True
+            pg.click("#tabs button[data-k=mas]"); pg.click("text=Ideas de reels"); pg.wait_for_selector("[data-act=new-idea]")
+            pg.click("[data-act=new-idea]"); pg.fill("#x-titulo","Reel making of"); pg.click("#x-save"); until(lambda: len(state["sheet"]["Ideas"])>=1)
+            check(len(state["sheet"]["Ideas"]) == 1 and state["sheet"]["Ideas"][0][1] == "Reel making of", "Ideas se guardan en la hoja")
+            pg.wait_for_timeout(1500); check("Reel making of" in pg.inner_text("#main"), "Idea aparece en la lista")
+            pg.click("#tabs button[data-k=mas]"); pg.click("text=Tareas"); pg.wait_for_selector("[data-act=new-task]")
+            pg.click("[data-act=new-task]"); pg.fill("#x-titulo","Llamar a Clara"); pg.click("#x-save"); until(lambda: len(state["sheet"]["Tareas"])>=1)
+            check(len(state["sheet"]["Tareas"]) == 1, "Tarea guardada en la hoja")
+            pg.click(".check"); until(lambda: state["sheet"]["Tareas"][0][4]=="1"); check(state["sheet"]["Tareas"][0][4] == "1", "Marcar tarea hecha")
+            pg.screenshot(path="/tmp/rv_tareas.png")
+            # sin sesión
+            ctx2 = b.new_context(viewport={"width":390,"height":844}); p2 = ctx2.new_page(); p2.goto("http://localhost:8123/"); p2.wait_for_selector("[data-act=login]")
+            check(True, "Sin sesión muestra botón de Google")
+            # xss
+            EVENTS.append({"id":"x","summary":"<img src=x onerror=window.__xss=1>","status":"confirmed","start":{"dateTime":iso(now.replace(hour=20))},"end":{"dateTime":iso(now.replace(hour=21))}})
+            pg.click("#tabs button[data-k=hoy]"); pg.wait_for_timeout(2000)
+            check(pg.evaluate("window.__xss") is None, "Títulos de evento escapados (sin XSS)")
+            b.close()
+    finally:
+        srv.terminate()
+    real = [e for e in errs if "favicon" not in e and "Failed to load resource" not in e]
+    check(not real, "Sin errores de consola: %s" % real[:3])
+    print("FALLOS:", len(fails)); sys.exit(1 if fails else 0)
+run()

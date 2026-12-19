@@ -1,0 +1,99 @@
+:root{
+  --bg:#faf6f1; --card:#fff; --ink:#2b2622; --muted:#8a8078; --line:#ece4da;
+  --accent:#b5655a; --accent-2:#7d8b73; --gold:#b8975a;
+  --boda:#b5655a; --sesion:#c08a3e; --reunion:#5f7a8a; --entrega:#7d8b73; --otro:#9a8f86;
+  --serif: ui-serif,"Iowan Old Style","Palatino Linotype",Georgia,serif;
+  --sans: -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+  --tab-h:64px;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:16px}
+body{padding-bottom:calc(var(--tab-h) + env(safe-area-inset-bottom) + 12px)}
+h1,h2,h3{font-family:var(--serif);font-weight:500;margin:0}
+h1{font-size:28px;line-height:1.15} h1 em,h2 em{color:var(--accent);font-style:italic}
+h2{font-size:20px;margin:22px 0 10px}
+header.top{padding:calc(env(safe-area-inset-top) + 18px) 20px 6px;display:flex;align-items:center;gap:12px}
+header.top .logo{height:34px;max-width:140px;object-fit:contain}
+header.top .brand{font-family:var(--serif);font-size:20px;letter-spacing:.2px}
+header.top .grow{flex:1}
+main{padding:0 16px 24px;max-width:640px;margin:0 auto}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px 16px;margin:10px 0}
+.muted{color:var(--muted);font-size:14px}
+.row{display:flex;align-items:center;gap:12px}
+.grow{flex:1;min-width:0}
+.ev{display:flex;gap:12px;padding:10px 0;border-bottom:1px solid var(--line);cursor:pointer}
+.ev:last-child{border-bottom:0}
+.ev .bar{width:4px;border-radius:2px;flex:none}
+.ev .t{font-weight:600}
+.ev .s{color:var(--muted);font-size:14px}
+.pill{flex:none;white-space:nowrap;display:inline-block;font-size:12px;padding:2px 9px;border-radius:99px;color:#fff;vertical-align:middle}
+.hero{background:linear-gradient(135deg,#f1e4da,#f7efe8);border-color:#ead9cb}
+.hero .big{font-family:var(--serif);font-size:44px;line-height:1;color:var(--accent)}
+nav.tabs{position:fixed;left:0;right:0;bottom:0;height:calc(var(--tab-h) + env(safe-area-inset-bottom));padding-bottom:env(safe-area-inset-bottom);
+  background:rgba(250,246,241,.95);backdrop-filter:blur(10px);border-top:1px solid var(--line);display:flex;z-index:20}
+nav.tabs button{flex:1;border:0;background:none;color:var(--muted);font:inherit;font-size:11px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px}
+nav.tabs button svg{width:24px;height:24px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+nav.tabs button.on{color:var(--accent)}
+button.btn,.btn{border:0;background:var(--accent);color:#fff;border-radius:12px;padding:11px 16px;font:inherit;font-weight:600}
+button.ghost{background:none;border:1px solid var(--line);color:var(--ink)}
+button.danger{background:#fff;border:1px solid #e3b9b3;color:#a5443a}
+.fab{position:fixed;right:18px;bottom:calc(var(--tab-h) + env(safe-area-inset-bottom) + 16px);width:54px;height:54px;border-radius:50%;font-size:28px;line-height:1;padding:0;box-shadow:0 6px 18px rgba(80,40,30,.28);z-index:15}
+input,select,textarea{width:100%;font:inherit;padding:11px 12px;border:1px solid var(--line);border-radius:12px;background:#fff;color:var(--ink)}
+label{display:block;font-size:13px;color:var(--muted);margin:12px 0 4px}
+.sheet{position:fixed;inset:0;background:rgba(30,20,15,.4);z-index:40;display:flex;align-items:flex-end}
+.sheet .in{background:var(--bg);width:100%;max-height:90vh;overflow:auto;border-radius:22px 22px 0 0;padding:18px 18px calc(env(safe-area-inset-bottom) + 24px);max-width:640px;margin:0 auto}
+.sheet .btns{display:flex;gap:10px;margin-top:18px}.sheet .btns>*{flex:1}
+.month{display:grid;grid-template-columns:repeat(7,1fr);gap:2px;text-align:center}
+.month .dow{font-size:12px;color:var(--muted);padding:4px 0}
+.month .d{position:relative;aspect-ratio:1/1.05;border-radius:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:15px;cursor:pointer}
+.month .d.out{color:#c9c0b6}.month .d.today{font-weight:700;color:var(--accent)}
+.month .d.sel{background:var(--accent);color:#fff}
+.dots{display:flex;gap:2px;height:6px}.dots i{width:5px;height:5px;border-radius:50%;display:block}
+.cal-head{display:flex;align-items:center;justify-content:space-between;margin:6px 0}
+.cal-head button{border:0;background:none;font-size:22px;padding:6px 12px;color:var(--ink)}
+.chips{display:flex;gap:8px;overflow:auto;padding:4px 0 8px}
+.chip{flex:none;border:1px solid var(--line);background:#fff;border-radius:99px;padding:7px 13px;font-size:14px;color:var(--ink)}
+.chip.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.file{display:flex;align-items:center;gap:12px;padding:11px 4px;border-bottom:1px solid var(--line);cursor:pointer;color:inherit;text-decoration:none}
+.file svg{width:26px;height:26px;flex:none;stroke:var(--accent);fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.file.folder svg{stroke:var(--gold)}
+.file .n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.crumbs{font-size:14px;color:var(--muted);margin:8px 0}.crumbs a{color:var(--accent);cursor:pointer}
+.banner{background:#fff3e6;border:1px solid #f0d6b8;border-radius:14px;padding:12px 14px;margin:10px 0;font-size:14px}
+.login{text-align:center;padding:60px 24px}
+.login .btn{margin-top:20px;padding:14px 22px}
+.check{width:24px;height:24px;border:2px solid var(--line);border-radius:50%;flex:none;background:#fff}
+.check.on{background:var(--accent-2);border-color:var(--accent-2)}
+.done{text-decoration:line-through;color:var(--muted)}
+.empty{text-align:center;color:var(--muted);padding:26px 0}
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(var(--tab-h) + 80px);background:#2b2622;color:#fff;padding:10px 16px;border-radius:99px;font-size:14px;z-index:60}
+.spin{opacity:.5}
+.menu a{display:flex;align-items:center;gap:12px;padding:14px 2px;border-bottom:1px solid var(--line);color:inherit;text-decoration:none;cursor:pointer}
+.legend{display:flex;flex-wrap:wrap;gap:12px;font-size:13px;color:var(--muted);margin:6px 0}
+.legend i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px}
+
+/* ---- marca y movimiento ---- */
+header.top .heart{width:18px;height:18px;fill:var(--accent);flex:none;animation:beat 3.2s ease-in-out infinite}
+@keyframes beat{0%,100%{transform:scale(1)}8%{transform:scale(1.18)}16%{transform:scale(1)}24%{transform:scale(1.12)}32%{transform:scale(1)}}
+@keyframes rise{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+@keyframes fade{from{opacity:0}to{opacity:1}}
+@keyframes slideup{from{transform:translateY(40px);opacity:0}to{transform:none;opacity:1}}
+@keyframes pop{0%{transform:scale(.6);opacity:0}70%{transform:scale(1.08)}100%{transform:scale(1);opacity:1}}
+@keyframes shimmer{from{background-position:200% 0}to{background-position:-200% 0}}
+main.anim>*{animation:rise .5s cubic-bezier(.2,.7,.2,1) both}
+.sheet{animation:fade .2s both}.sheet .in{animation:slideup .32s cubic-bezier(.2,.8,.2,1) both}
+.fab{animation:pop .45s .25s cubic-bezier(.2,.8,.2,1) both}
+.card,.ev,.file,.tile,.chip,.btn,.month .d{transition:transform .15s ease,background-color .2s ease,box-shadow .2s ease,color .2s}
+.ev:active,.file:active,.tile:active,.menu a:active{transform:scale(.98)}
+.btn:active,.chip:active,.fab:active{transform:scale(.94)}
+.month .d.sel{animation:pop .3s both}
+nav.tabs button svg{transition:transform .25s cubic-bezier(.3,1.5,.5,1)}
+nav.tabs button.on svg{transform:translateY(-2px) scale(1.12)}
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0 4px}
+.tile{display:flex;align-items:center;gap:10px;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:13px 14px;color:var(--ink);text-decoration:none;font-weight:600;font-size:15px;cursor:pointer}
+.tile svg{width:24px;height:24px;stroke:var(--accent);fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.hero{position:relative;overflow:hidden}
+.hero::after{content:"";position:absolute;right:-30px;top:-30px;width:130px;height:130px;border-radius:50%;background:radial-gradient(circle,rgba(181,101,90,.16),transparent 70%)}
+.skel{display:grid;gap:12px;margin:18px 0}
+.skel i{display:block;height:74px;border-radius:16px;background:linear-gradient(90deg,#f1e9df 25%,#faf6f1 50%,#f1e9df 75%);background-size:200% 100%;animation:shimmer 1.4s linear infinite}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}

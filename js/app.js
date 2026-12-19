@@ -1,0 +1,397 @@
+import { CONFIG } from "./config.js";
+import * as G from "./google.js";
+
+const $ = (s, r = document) => r.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const pad = n => String(n).padStart(2, "0");
+const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const sod = d => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+const MESES = ["enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre"];
+const DIAS = ["lunes","martes","miércoles","jueves","viernes","sábado","domingo"];
+const fmtDay = d => `${DIAS[(d.getDay() + 6) % 7]} ${d.getDate()} de ${MESES[d.getMonth()]}`;
+const fmtTime = d => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+
+// ---------- ajustes (en este dispositivo) ----------
+const SKEY = "rv_settings";
+const DEFAULTS = {
+  hidden: [], keyword: CONFIG.WEDDING_KEYWORD, favs: [],
+  colors: { boda: "#b5655a", sesion: "#c08a3e", reunion: "#5f7a8a", entrega: "#7d8b73", otro: "#9a8f86" },
+};
+const S = (() => { try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(SKEY) || "{}") }; } catch { return { ...DEFAULTS }; } })();
+S.colors = { ...DEFAULTS.colors, ...S.colors };
+const saveS = () => localStorage.setItem(SKEY, JSON.stringify(S));
+const TYPES = { boda: "Boda", sesion: "Sesión", reunion: "Reunión", entrega: "Entrega", otro: "Otro" };
+
+const st = { tab: "hoy", cals: [], sheetId: null, ideas: [], tareas: [], people: [], month: sod(new Date()), sel: sod(new Date()), path: [], filter: "todo", err: null };
+
+const norm = t => (t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+function classify(ev) {
+  const t = norm(ev.summary);
+  const kw = norm(S.keyword).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  if (/\b(pre|post)-?boda/.test(t) || /sesion|fotos/.test(t)) return "sesion";
+  if (new RegExp("(^|[^a-z0-9])" + kw + "s?([^a-z0-9]|$)").test(t)) return "boda";
+  if (/reunion|llamada|videollamada|meet|zoom|cita/.test(t)) return "reunion";
+  if (/entrega|galeria/.test(t)) return "entrega";
+  return "otro";
+}
+function evDates(ev) {
+  const allDay = !!ev.start.date;
+  const s = allDay ? new Date(ev.start.date + "T00:00:00") : new Date(ev.start.dateTime);
+  let e = allDay ? new Date(ev.end.date + "T00:00:00") : new Date(ev.end.dateTime);
+  if (allDay) e = addDays(e, -1);
+  return { s, e, allDay };
+}
+const evOnDay = (ev, day) => { const { s, e } = evDates(ev); const a = sod(day), b = addDays(a, 1); return sod(s) < b && (ev.start.date ? addDays(sod(e), 1) : e) > a; };
+
+// ---------- red ----------
+const cache = (k, v) => { try { if (v === undefined) return JSON.parse(localStorage.getItem("rv_c_" + k) || "null"); localStorage.setItem("rv_c_" + k, JSON.stringify(v)); } catch {} };
+const visibleCals = () => st.cals.filter(c => !S.hidden.includes(c.id));
+
+async function fetchEvents(from, to, q) {
+  const out = [];
+  await Promise.all(visibleCals().map(async c => {
+    try {
+      const items = await G.listEvents(c.id, from, to, q);
+      items.filter(e => e.status !== "cancelled" && e.start).forEach(e => out.push({ ...e, _cal: c.id, _calName: c.summaryOverride || c.summary, _calColor: c.backgroundColor }));
+    } catch (e) { if (e instanceof G.AuthError) throw e; }
+  }));
+  return out.sort((a, b) => evDates(a).s - evDates(b).s);
+}
+
+function toast(msg) { const t = document.createElement("div"); t.className = "toast"; t.textContent = msg; document.body.append(t); setTimeout(() => t.remove(), 2600); }
+function sheet(html) {
+  const el = document.createElement("div"); el.className = "sheet"; el.innerHTML = `<div class="in">${html}</div>`;
+  el.addEventListener("click", e => { if (e.target === el) el.remove(); });
+  document.body.append(el); return el;
+}
+const evTag = ev => { const k = classify(ev); return `<span class="pill" style="background:${S.colors[k]}">${TYPES[k]}</span>`; };
+function evRow(ev, withDay) {
+  const { s, e, allDay } = evDates(ev); const k = classify(ev);
+  const when = allDay ? "Todo el día" : `${fmtTime(s)}–${fmtTime(e)}`;
+  return `<div class="ev" data-act="ev" data-id="${esc(ev.id)}" data-cal="${esc(ev._cal)}"><div class="bar" style="background:${S.colors[k]}"></div>
+    <div class="grow"><div class="t">${esc(ev.summary || "(sin título)")}</div>
+    <div class="s">${withDay ? fmtDay(s) + " · " : ""}${when}${ev.location ? " · " + esc(ev.location) : ""}</div></div>${evTag(ev)}</div>`;
+}
+const eventsById = new Map();
+function remember(list) { list.forEach(e => eventsById.set(e._cal + "|" + e.id, e)); }
+
+// ---------- vistas ----------
+const main = () => $("#main");
+function loading(t = "Cargando…") { main().innerHTML = `<div class="skel"><i></i><i></i><i></i></div><p class="muted" style="text-align:center">${t}</p>`; }
+
+async function viewHoy() {
+  const today = sod(new Date());
+  const cached = cache("hoy"); if (cached) paintHoy(cached.events.map(e => e), cached.wed, cached.recent);
+  const [events, wedAll, recent] = await Promise.all([
+    fetchEvents(today, addDays(today, 8)),
+    fetchEvents(today, addDays(today, 400), S.keyword),
+    G.driveRecent().catch(() => []),
+  ]);
+  const wed = wedAll.filter(e => classify(e) === "boda");
+  cache("hoy", { events, wed, recent });
+  if (st.tab === "hoy") paintHoy(events, wed, recent);
+}
+function paintHoy(events, wed, recent) {
+  remember(events); remember(wed);
+  const today = sod(new Date());
+  const days = [0, 1, 2, 3, 4, 5, 6, 7].map(i => addDays(today, i));
+  const hoyEv = events.filter(e => evOnDay(e, today));
+  const next = wed.find(e => evDates(e).s >= today);
+  let h = `<h1>${["Buenas noches","Buenos días","Buenas tardes","Buenas tardes"][Math.floor(new Date().getHours()/6)]}<br><em>${esc(fmtDay(today))}</em></h1>`;
+  if (next) {
+    const n = Math.round((sod(evDates(next).s) - today) / 864e5);
+    h += `<div class="card hero" data-act="ev" data-id="${esc(next.id)}" data-cal="${esc(next._cal)}"><div class="muted">Próxima boda</div>
+      <div class="row"><div class="big" data-count="${n}">${n}</div><div class="grow"><div style="font-family:var(--serif);font-size:19px">${esc(next.summary)}</div>
+      <div class="muted">${n === 0 ? "¡Es hoy!" : n === 1 ? "día" : "días"} · ${esc(fmtDay(evDates(next).s))}</div></div></div></div>`;
+  }
+  h += `<div class="tiles">${[["contratos","Contratos",'<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5M9 13h8M9 17h6"/>'],["ideas","Ideas de reels",'<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.500c.700.700 1 1.500 1 2.500h6c0-1 .3-1.800 1-2.500A6 6 0 0 0 12 3z"/>'],["tareas","Tareas",'<path d="M5 12l4 4 10-10"/>'],["files","Archivos",ICON.folder]].map(([t,l,p]) => `<a class="tile" data-act="go" data-t="${t}"><svg viewBox="0 0 24 24">${p}</svg><span>${l}</span></a>`).join("")}</div>`;
+  h += `<h2>Hoy</h2><div class="card">${hoyEv.length ? hoyEv.map(e => evRow(e)).join("") : '<div class="empty">Nada apuntado para hoy</div>'}</div>`;
+  const rest = days.slice(1).map(d => ({ d, l: events.filter(e => evOnDay(e, d)) })).filter(x => x.l.length);
+  if (rest.length) h += `<h2>Próximos días</h2>` + rest.map(x => `<div class="muted" style="margin:12px 4px 2px">${esc(fmtDay(x.d))}</div><div class="card">${x.l.map(e => evRow(e)).join("")}</div>`).join("");
+  const tareas = st.tareas.filter(t => t.hecha !== "1" && t.limite && t.limite <= ymd(addDays(today, 0)));
+  if (tareas.length) h += `<h2>Tareas para hoy</h2><div class="card">${tareas.map(taskRow).join("")}</div>`;
+  if (recent && recent.length) h += `<h2>Últimos archivos</h2><div class="card">${recent.slice(0, 6).map(fileRow).join("")}</div>`;
+  main().innerHTML = h + `<button class="btn fab" data-act="new-ev" aria-label="Nuevo evento">+</button>`;
+}
+
+async function viewCal() {
+  const m = st.month, from = addDays(new Date(m.getFullYear(), m.getMonth(), 1), -8), to = addDays(new Date(m.getFullYear(), m.getMonth() + 1, 1), 8);
+  paintCal(cache("cal_" + ymd(m).slice(0, 7)) || []);
+  const evs = await fetchEvents(from, to);
+  cache("cal_" + ymd(m).slice(0, 7), evs);
+  if (st.tab === "cal") paintCal(evs);
+}
+function paintCal(evs) {
+  remember(evs);
+  const filtered = evs.filter(e => st.filter === "todo" || classify(e) === st.filter);
+  const m = st.month, first = new Date(m.getFullYear(), m.getMonth(), 1);
+  const lead = (first.getDay() + 6) % 7, start = addDays(first, -lead), todayS = ymd(new Date());
+  let grid = ["L","M","X","J","V","S","D"].map(x => `<div class="dow">${x}</div>`).join("");
+  for (let i = 0; i < 42; i++) {
+    const d = addDays(start, i), on = filtered.filter(e => evOnDay(e, d));
+    const kinds = [...new Set(on.map(classify))].slice(0, 4);
+    grid += `<div class="d ${d.getMonth() !== m.getMonth() ? "out" : ""} ${ymd(d) === todayS ? "today" : ""} ${ymd(d) === ymd(st.sel) ? "sel" : ""}" data-act="day" data-d="${ymd(d)}">${d.getDate()}<span class="dots">${kinds.map(k => `<i style="background:${ymd(d) === ymd(st.sel) ? "#fff" : S.colors[k]}"></i>`).join("")}</span></div>`;
+  }
+  const dayEv = filtered.filter(e => evOnDay(e, st.sel));
+  main().innerHTML = `<div class="cal-head"><button data-act="prev">‹</button><h2 style="margin:0">${MESES[m.getMonth()]} <em>${m.getFullYear()}</em></h2><button data-act="next">›</button></div>
+    <div class="chips">${[["todo","Todo"],...Object.entries(TYPES)].map(([k, l]) => `<button class="chip ${st.filter === k ? "on" : ""}" data-act="filter" data-k="${k}">${l}</button>`).join("")}</div>
+    <div class="card"><div class="month">${grid}</div></div>
+    <h2>${esc(fmtDay(st.sel))}</h2><div class="card">${dayEv.length ? dayEv.map(e => evRow(e)).join("") : '<div class="empty">Sin eventos este día</div>'}</div>
+    <button class="btn fab" data-act="new-ev" aria-label="Nuevo evento">+</button>`;
+}
+
+async function viewBodas() {
+  const today = sod(new Date());
+  const cached = cache("bodas"); if (cached) paintBodas(cached);
+  const evs = (await fetchEvents(addDays(today, -730), addDays(today, 500), S.keyword)).filter(e => classify(e) === "boda");
+  cache("bodas", evs);
+  if (st.tab === "bodas") paintBodas(evs);
+}
+function paintBodas(evs) {
+  remember(evs);
+  const today = sod(new Date());
+  const fut = evs.filter(e => evDates(e).e >= today), past = evs.filter(e => evDates(e).e < today).reverse();
+  const card = e => { const s = evDates(e).s, n = Math.round((sod(s) - today) / 864e5);
+    return `<div class="ev" data-act="boda" data-id="${esc(e.id)}" data-cal="${esc(e._cal)}"><div class="bar" style="background:${S.colors.boda}"></div><div class="grow"><div class="t">${esc(e.summary)}</div><div class="s">${esc(fmtDay(s))}${e.location ? " · " + esc(e.location) : ""}</div></div>${n >= 0 ? `<span class="muted">${n} d</span>` : ""}</div>`; };
+  let h = `<h1>Bodas</h1><p class="muted">${fut.length} próximas · ${past.length} pasadas</p><h2>Próximas</h2><div class="card">${fut.length ? fut.map(card).join("") : `<div class="empty">No hay bodas futuras con “${esc(S.keyword)}” en el título</div>`}</div>`;
+  const byYear = {}; past.forEach(e => (byYear[evDates(e).s.getFullYear()] ||= []).push(e));
+  Object.keys(byYear).sort((a, b) => b - a).forEach(y => h += `<h2>${y} <span class="muted">· ${byYear[y].length}</span></h2><div class="card">${byYear[y].map(card).join("")}</div>`);
+  main().innerHTML = h;
+}
+
+const ICON = {
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  doc: '<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5M9 13h8M9 17h6"/>',
+  img: '<rect x="4" y="5" width="16" height="14" rx="2"/><circle cx="9" cy="10" r="1.5"/><path d="M5 18l5-5 4 4 2-2 3 3"/>',
+  vid: '<rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3z"/>',
+  sheet: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 10h16M4 15h16M10 4v16"/>',
+};
+const iconFor = m => m === "application/vnd.google-apps.folder" ? "folder" : m.startsWith("image/") ? "img" : m.startsWith("video/") ? "vid" : /sheet|excel|csv/.test(m) ? "sheet" : "doc";
+function fileRow(f, extra = "") {
+  const isF = f.mimeType === "application/vnd.google-apps.folder"; const k = iconFor(f.mimeType);
+  const mod = f.modifiedTime ? new Date(f.modifiedTime).toLocaleDateString("es-ES", { day: "numeric", month: "short", year: "numeric" }) : "";
+  return isF ? `<div class="file folder" data-act="folder" data-id="${esc(f.id)}" data-name="${esc(f.name)}"><svg viewBox="0 0 24 24">${ICON.folder}</svg><div class="grow"><div class="n">${esc(f.name)}</div></div><span class="muted">›</span></div>`
+    : `<a class="file" href="${esc(f.webViewLink || "#")}" target="_blank" rel="noopener"><svg viewBox="0 0 24 24">${ICON[k]}</svg><div class="grow"><div class="n">${esc(f.name)}</div><div class="muted">${mod}${extra}</div></div></a>`;
+}
+
+async function viewFiles(q) {
+  const cur = st.path[st.path.length - 1];
+  const crumbs = `<div class="crumbs"><a data-act="root">Archivos</a>${st.path.map((p, i) => ` › <a data-act="crumb" data-i="${i}">${esc(p.name)}</a>`).join("")}</div>`;
+  let h = `<h1>Archivos</h1><div class="row" style="margin:10px 0"><input id="q" type="search" placeholder="Buscar en el Drive…" value="${esc(q || "")}"><button class="btn" data-act="search" style="flex:none">Buscar</button></div>`;
+  if (q) {
+    loading("Buscando…"); let r = []; try { r = await G.driveSearch(q); } catch (e) { return fail(e); }
+    main().innerHTML = h + `<div class="crumbs"><a data-act="root">‹ Volver</a> · ${r.length} resultados</div><div class="card">${r.map(f => fileRow(f)).join("") || '<div class="empty">Nada encontrado</div>'}</div>`; return;
+  }
+  if (!cur) {
+    h += `<h2>Carpetas fijadas</h2><div class="card">${S.favs.length ? S.favs.map(f => `<div class="file folder" data-act="folder" data-id="${esc(f.id)}" data-name="${esc(f.name)}"><svg viewBox="0 0 24 24">${ICON.folder}</svg><div class="grow n">${esc(f.name)}</div><span class="muted">›</span></div>`).join("") : '<div class="empty">Abre una carpeta y pulsa “Fijar” para tenerla aquí</div>'}</div>
+      <h2>Ver todo</h2><div class="card"><div class="file folder" data-act="folder" data-id="root" data-name="Mi unidad"><svg viewBox="0 0 24 24">${ICON.folder}</svg><div class="grow n">Mi unidad</div><span class="muted">›</span></div>
+      <div class="file folder" data-act="folder" data-id="shared" data-name="Compartido conmigo"><svg viewBox="0 0 24 24">${ICON.folder}</svg><div class="grow n">Compartido conmigo</div><span class="muted">›</span></div></div>`;
+    main().innerHTML = h; return;
+  }
+  const key = "dir_" + cur.id; const c = cache(key);
+  const paint = files => { const fixed = S.favs.some(f => f.id === cur.id);
+    main().innerHTML = h + crumbs + (cur.id !== "root" && cur.id !== "shared" ? `<button class="chip ${fixed ? "on" : ""}" data-act="fav">${fixed ? "★ Fijada" : "☆ Fijar carpeta"}</button>` : "") + `<div class="card">${files.map(f => fileRow(f)).join("") || '<div class="empty">Carpeta vacía</div>'}</div>`; };
+  if (c) paint(c); else loading();
+  try { const files = await G.driveList(cur.id); cache(key, files); if (st.tab === "files") paint(files); } catch (e) { fail(e); }
+}
+
+async function viewContratos() {
+  const c = cache("contratos"); if (c) paintContratos(c); else loading("Buscando contratos…");
+  try { const files = await G.driveContracts(); cache("contratos", files); if (st.tab === "contratos") paintContratos(files); } catch (e) { fail(e); }
+}
+const cleanContract = n => n.replace(/\.(pdf|docx?|odt)$/i, "").replace(/\b(contratos?|firmado|nuevo|rv-?\d*|video|fotos?|boda|para|recuerdo visual)\b/gi, " ").replace(/[-–_.]+/g, " ").replace(/\s+/g, " ").trim();
+function paintContratos(files) {
+  const byYear = {};
+  files.forEach(f => { const m = f.name.match(/\b(20\d\d)\b/); (byYear[m ? m[1] : new Date(f.createdTime || f.modifiedTime).getFullYear()] ||= []).push(f); });
+  let h = `<h1>Contratos</h1><p class="muted">${files.length} archivos con “contrato” en el nombre, agrupados por año de creación. Se abren en Drive.</p>
+    <input id="cq" type="search" placeholder="Filtrar por nombre de pareja…" style="margin:8px 0">`;
+  Object.keys(byYear).sort((a, b) => b - a).forEach(y => h += `<h2>${y} <span class="muted">· ${byYear[y].length}</span></h2><div class="card cgroup">${byYear[y].map(f => fileRow(f, cleanContract(f.name) ? "" : "")).join("")}</div>`);
+  if (!files.length) h += `<div class="empty">No he encontrado ninguno.</div>`;
+  main().innerHTML = h;
+}
+
+// ---- ideas y tareas (hoja de la app) ----
+async function ensureSheet() {
+  if (st.sheetId) return true;
+  try { st.sheetId = await G.findOrCreateSheet(); await loadSheetData(); return true; } catch (e) { fail(e); return false; }
+}
+async function loadSheetData() {
+  const [i, t, c] = await Promise.all([G.readTab(st.sheetId, "Ideas"), G.readTab(st.sheetId, "Tareas"), G.readTab(st.sheetId, "Config")]);
+  st.ideas = i; st.tareas = t; st.people = c.filter(x => x.clave.startsWith("persona") && x.valor).map(x => x.valor);
+  cache("ideas", i); cache("tareas", t);
+}
+const ESTADOS = ["idea", "grabando", "editado", "publicado"];
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+const ideaRow = i => `<div class="ev" data-act="idea" data-id="${esc(i.id)}"><div class="grow"><div class="t">${esc(i.titulo)}</div><div class="s">${esc(i.etiqueta || "")}${i.autor ? " · " + esc(i.autor) : ""}</div></div><span class="pill" style="background:${{idea:"#9a8f86",grabando:"#c08a3e",editado:"#5f7a8a",publicado:"#7d8b73"}[i.estado] || "#9a8f86"}">${esc(i.estado)}</span></div>`;
+async function viewIdeas() {
+  st.ideas = cache("ideas") || st.ideas; paintIdeas();
+  if (await ensureSheet() && st.tab === "ideas") { await loadSheetData(); paintIdeas(); }
+}
+function paintIdeas() {
+  const f = st.filter in { idea: 1, grabando: 1, editado: 1, publicado: 1 } ? st.filter : "todo";
+  const l = st.ideas.filter(i => f === "todo" || i.estado === f);
+  main().innerHTML = `<h1>Ideas de <em>reels</em></h1><div class="chips">${["todo", ...ESTADOS].map(k => `<button class="chip ${f === k ? "on" : ""}" data-act="ifilter" data-k="${k}">${k}</button>`).join("")}</div>
+    <div class="card">${l.map(ideaRow).join("") || '<div class="empty">Aún no hay ideas. Pulsa + para apuntar la primera.</div>'}</div><button class="btn fab" data-act="new-idea">+</button>`;
+}
+const taskRow = t => `<div class="ev" data-act="task" data-id="${esc(t.id)}"><div class="check ${t.hecha === "1" ? "on" : ""}" data-act="toggle" data-id="${esc(t.id)}"></div><div class="grow"><div class="t ${t.hecha === "1" ? "done" : ""}">${esc(t.titulo)}</div><div class="s">${esc(t.responsable || "Sin asignar")}${t.limite ? " · " + esc(t.limite.split("-").reverse().join("/")) : ""}</div></div></div>`;
+async function viewTareas() {
+  st.tareas = cache("tareas") || st.tareas; paintTareas();
+  if (await ensureSheet() && st.tab === "tareas") { await loadSheetData(); paintTareas(); }
+}
+function paintTareas() {
+  const open = st.tareas.filter(t => t.hecha !== "1").sort((a, b) => (a.limite || "9") < (b.limite || "9") ? -1 : 1), done = st.tareas.filter(t => t.hecha === "1");
+  main().innerHTML = `<h1>Tareas</h1><div class="card">${open.map(taskRow).join("") || '<div class="empty">Todo al día ✓</div>'}</div>${done.length ? `<h2>Hechas</h2><div class="card">${done.slice(-10).map(taskRow).join("")}</div>` : ""}<button class="btn fab" data-act="new-task">+</button>`;
+}
+
+function viewMas() {
+  const li = (t, a, d) => `<a data-act="go" data-t="${a}"><div class="grow"><div style="font-weight:600">${t}</div><div class="muted">${d}</div></div><span class="muted">›</span></a>`;
+  main().innerHTML = `<h1>Más</h1><div class="card menu">${li("Contratos", "contratos", "Por año, con buscador")}${li("Ideas de reels", "ideas", "Lista compartida")}${li("Tareas", "tareas", "Para Marina y para ti")}${li("Ajustes", "ajustes", "Cuenta, calendarios y colores")}</div>`;
+}
+function viewAjustes() {
+  main().innerHTML = `<h1>Ajustes</h1><h2>Calendarios visibles</h2><div class="card">${st.cals.map(c => `<label class="row" style="margin:6px 0;color:var(--ink)"><input type="checkbox" style="width:auto" data-act="calvis" data-id="${esc(c.id)}" ${S.hidden.includes(c.id) ? "" : "checked"}><i style="width:10px;height:10px;border-radius:50%;background:${esc(c.backgroundColor)}"></i><span>${esc(c.summaryOverride || c.summary)}</span></label>`).join("")}</div>
+    <h2>Colores por tipo</h2><div class="card">${Object.entries(TYPES).map(([k, l]) => `<label class="row" style="margin:8px 0;color:var(--ink)"><input type="color" style="width:46px;padding:2px" data-act="color" data-k="${k}" value="${S.colors[k]}"><span>${l}</span></label>`).join("")}</div>
+    <h2>Palabra que marca una boda</h2><div class="card"><input id="kw" value="${esc(S.keyword)}"><p class="muted">Los eventos con esta palabra en el título salen en Bodas.</p></div>
+    <h2>Personas (tareas e ideas)</h2><div class="card"><label>Persona 1</label><input id="p1" value="${esc(st.people[0] || "")}"><label>Persona 2</label><input id="p2" value="${esc(st.people[1] || "")}"><button class="btn" style="margin-top:12px" data-act="save-people">Guardar nombres</button></div>
+    <h2>Cuenta</h2><div class="card"><button class="ghost btn" data-act="logout" style="width:100%">Cerrar sesión</button></div>`;
+}
+const VIEWS = { hoy: viewHoy, cal: viewCal, bodas: viewBodas, files: () => viewFiles(), mas: viewMas, contratos: viewContratos, ideas: viewIdeas, tareas: viewTareas, ajustes: viewAjustes };
+
+function fail(e) {
+  if (e instanceof G.AuthError) return showLogin(true);
+  main().innerHTML = `<div class="banner">No he podido cargar: ${esc(e.message)}</div>`; console.error(e);
+}
+function showLogin(expired) {
+  main().innerHTML = `<div class="login"><h1>Recuerdo <em>Visual</em></h1><p class="muted">${expired ? "La sesión ha caducado." : "Entra con la cuenta de la empresa para ver el calendario y los archivos."}</p><button class="btn" data-act="login">Entrar con Google</button></div>`;
+}
+
+// ---------- formularios ----------
+function evForm(ev) {
+  const isNew = !ev, d = ev ? evDates(ev) : null, base = new Date(st.sel); base.setHours(10, 0, 0, 0);
+  const sd = d ? d.s : base, ed = d ? d.e : new Date(base.getTime() + 36e5), all = d ? d.allDay : false;
+  const writable = st.cals.filter(c => ["owner", "writer"].includes(c.accessRole));
+  const rem = ev?.reminders?.overrides?.[0]?.minutes;
+  const el = sheet(`<h2 style="margin-top:0">${isNew ? "Nuevo evento" : "Editar evento"}</h2>
+    <label>Título</label><input id="f-t" value="${esc(ev?.summary || "")}" placeholder="Boda Marta y Juan">
+    <label>Calendario</label><select id="f-c" ${isNew ? "" : "disabled"}>${writable.map(c => `<option value="${esc(c.id)}" ${(ev ? ev._cal === c.id : c.primary) ? "selected" : ""}>${esc(c.summaryOverride || c.summary)}</option>`).join("")}</select>
+    <label class="row" style="color:var(--ink)"><input type="checkbox" id="f-all" style="width:auto" ${all ? "checked" : ""}> Todo el día</label>
+    <div class="row"><div class="grow"><label>Día</label><input type="date" id="f-d" value="${ymd(sd)}"></div><div class="grow" id="f-tw"><label>Inicio</label><input type="time" id="f-s" value="${fmtTime(sd)}"></div><div class="grow" id="f-ew"><label>Fin</label><input type="time" id="f-e" value="${fmtTime(ed)}"></div></div>
+    <label>Lugar</label><input id="f-l" value="${esc(ev?.location || "")}">
+    <label>Notas</label><textarea id="f-n" rows="3">${esc(ev?.description || "")}</textarea>
+    <label>Recordatorio</label><select id="f-r">${[["", "El de Google"], ["10", "10 minutos antes"], ["60", "1 hora antes"], ["1440", "1 día antes"], ["10080", "1 semana antes"]].map(([v, l]) => `<option value="${v}" ${String(rem ?? "") === v ? "selected" : ""}>${l}</option>`).join("")}</select>
+    <div class="btns"><button class="ghost btn" data-act="close">Cancelar</button><button class="btn" id="f-save">Guardar</button></div>
+    ${isNew ? "" : `<div class="btns"><button class="danger btn" id="f-del">Borrar</button></div>`}`);
+  const sync = () => { const a = $("#f-all", el).checked; $("#f-tw", el).style.display = $("#f-ew", el).style.display = a ? "none" : ""; }; sync();
+  $("#f-all", el).onchange = sync;
+  $("#f-save", el).onclick = async () => {
+    const title = $("#f-t", el).value.trim(); if (!title) return toast("Pon un título");
+    const day = $("#f-d", el).value, a = $("#f-all", el).checked, rm = $("#f-r", el).value;
+    const body = { summary: title, location: $("#f-l", el).value, description: $("#f-n", el).value };
+    if (a) { body.start = { date: day }; const n = new Date(day + "T00:00:00"); body.end = { date: ymd(addDays(n, 1)) }; }
+    else {
+      const s = new Date(`${day}T${$("#f-s", el).value}`), e = new Date(`${day}T${$("#f-e", el).value}`); if (e <= s) e.setTime(s.getTime() + 36e5);
+      body.start = { dateTime: s.toISOString(), timeZone: CONFIG.TIMEZONE }; body.end = { dateTime: e.toISOString(), timeZone: CONFIG.TIMEZONE };
+    }
+    body.reminders = rm ? { useDefault: false, overrides: [{ method: "popup", minutes: +rm }] } : { useDefault: true };
+    try { isNew ? await G.createEvent($("#f-c", el).value, body) : await G.updateEvent(ev._cal, ev.id, body); el.remove(); localStorage.removeItem("rv_c_hoy"); toast("Guardado"); render(); } catch (e) { e instanceof G.AuthError ? showLogin(true) : toast("Error: " + e.message); }
+  };
+  if (!isNew) $("#f-del", el).onclick = async () => { if (!confirm("¿Borrar este evento?")) return; try { await G.deleteEvent(ev._cal, ev.id); el.remove(); localStorage.removeItem("rv_c_hoy"); toast("Borrado"); render(); } catch (e) { toast("Error: " + e.message); } };
+}
+function simpleForm(title, fields, onSave, onDel) {
+  const el = sheet(`<h2 style="margin-top:0">${title}</h2>${fields.map(f => `<label>${f.l}</label>${f.o ? `<select id="x-${f.k}">${f.o.map(o => `<option ${o === f.v ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>` : f.area ? `<textarea id="x-${f.k}" rows="4">${esc(f.v || "")}</textarea>` : `<input id="x-${f.k}" type="${f.t || "text"}" value="${esc(f.v || "")}">`}`).join("")}
+    <div class="btns"><button class="ghost btn" data-act="close">Cancelar</button><button class="btn" id="x-save">Guardar</button></div>${onDel ? '<div class="btns"><button class="danger btn" id="x-del">Borrar</button></div>' : ""}`);
+  $("#x-save", el).onclick = async () => { const v = {}; fields.forEach(f => v[f.k] = $("#x-" + f.k, el).value.trim()); if (!v[fields[0].k]) return toast("Falta el título"); try { await onSave(v); el.remove(); render(); } catch (e) { toast("Error: " + e.message); } };
+  if (onDel) $("#x-del", el).onclick = async () => { if (confirm("¿Borrar?")) { try { await onDel(); el.remove(); render(); } catch (e) { toast("Error: " + e.message); } } };
+}
+const people = () => ["", ...st.people];
+
+// ---------- eventos de usuario ----------
+document.addEventListener("click", async e => {
+  const a = e.target.closest("[data-act]"); if (!a) return; const act = a.dataset.act;
+  const D = a.dataset;
+  if (act === "login") return G.startLogin();
+  if (act === "close") return a.closest(".sheet").remove();
+  if (act === "ev") { const ev = eventsById.get(D.cal + "|" + D.id); if (ev) evForm(ev); return; }
+  if (act === "boda") { const ev = eventsById.get(D.cal + "|" + D.id); if (ev) bodaSheet(ev); return; }
+  if (act === "new-ev") return evForm(null);
+  if (act === "day") { st.sel = new Date(D.d + "T00:00:00"); return viewCal(); }
+  if (act === "prev" || act === "next") { st.month = new Date(st.month.getFullYear(), st.month.getMonth() + (act === "next" ? 1 : -1), 1); st.sel = st.month; return viewCal(); }
+  if (act === "filter") { st.filter = D.k; return viewCal(); }
+  if (act === "ifilter") { st.filter = D.k; return paintIdeas(); }
+  if (act === "folder") { st.path.push({ id: D.id, name: D.name }); return viewFiles(); }
+  if (act === "root") { st.path = []; return viewFiles(); }
+  if (act === "crumb") { st.path = st.path.slice(0, +D.i + 1); return viewFiles(); }
+  if (act === "search") { const q = $("#q").value.trim(); return q ? viewFiles(q) : viewFiles(); }
+  if (act === "fav") { const cur = st.path[st.path.length - 1]; const i = S.favs.findIndex(f => f.id === cur.id); i >= 0 ? S.favs.splice(i, 1) : S.favs.push(cur); saveS(); return viewFiles(); }
+  if (act === "go") return setTab(D.t);
+  if (act === "logout") { G.logout(); return showLogin(); }
+  if (act === "save-people") { try { await G.updateRow(st.sheetId, "Config", 2, { clave: "persona1", valor: $("#p1").value.trim() }); await G.updateRow(st.sheetId, "Config", 3, { clave: "persona2", valor: $("#p2").value.trim() }); st.people = [$("#p1").value.trim(), $("#p2").value.trim()].filter(Boolean); toast("Guardado"); } catch (er) { toast("Error: " + er.message); } return; }
+  if (act === "new-idea") return simpleForm("Nueva idea", [{ k: "titulo", l: "Idea" }, { k: "descripcion", l: "Descripción / referencias", area: 1 }, { k: "etiqueta", l: "Etiqueta (boda real, educativo, tendencia…)" }, { k: "estado", l: "Estado", o: ESTADOS, v: "idea" }, { k: "autor", l: "Quién la apunta", o: people() }],
+    async v => { const o = { id: uid(), ...v, fecha: ymd(new Date()) }; await G.appendRow(st.sheetId, "Ideas", o); st.ideas.push(o); localStorage.setItem("rv_c_ideas", JSON.stringify(st.ideas)); });
+  if (act === "idea") { const i = st.ideas.find(x => x.id === D.id); return simpleForm("Editar idea", [{ k: "titulo", l: "Idea", v: i.titulo }, { k: "descripcion", l: "Descripción / referencias", area: 1, v: i.descripcion }, { k: "etiqueta", l: "Etiqueta", v: i.etiqueta }, { k: "estado", l: "Estado", o: ESTADOS, v: i.estado }, { k: "autor", l: "Quién la apunta", o: people(), v: i.autor }],
+    async v => { Object.assign(i, v); await G.updateRow(st.sheetId, "Ideas", i._row, i); }, async () => { await G.clearRow(st.sheetId, "Ideas", i._row); await loadSheetData(); }); }
+  if (act === "new-task") return simpleForm("Nueva tarea", [{ k: "titulo", l: "Tarea" }, { k: "responsable", l: "Responsable", o: people() }, { k: "limite", l: "Fecha límite", t: "date" }],
+    async v => { const o = { id: uid(), ...v, hecha: "", creada: ymd(new Date()) }; await G.appendRow(st.sheetId, "Tareas", o); await loadSheetData(); });
+  if (act === "toggle") { e.stopPropagation(); const t = st.tareas.find(x => x.id === D.id); t.hecha = t.hecha === "1" ? "" : "1"; render(); try { await G.updateRow(st.sheetId, "Tareas", t._row, t); localStorage.setItem("rv_c_tareas", JSON.stringify(st.tareas)); } catch (er) { toast("Error: " + er.message); } return; }
+  if (act === "task") { const t = st.tareas.find(x => x.id === D.id); return simpleForm("Editar tarea", [{ k: "titulo", l: "Tarea", v: t.titulo }, { k: "responsable", l: "Responsable", o: people(), v: t.responsable }, { k: "limite", l: "Fecha límite", t: "date", v: t.limite }],
+    async v => { Object.assign(t, v); await G.updateRow(st.sheetId, "Tareas", t._row, t); }, async () => { await G.clearRow(st.sheetId, "Tareas", t._row); await loadSheetData(); }); }
+});
+document.addEventListener("change", e => {
+  const a = e.target.dataset?.act;
+  if (a === "calvis") { const id = e.target.dataset.id; S.hidden = e.target.checked ? S.hidden.filter(x => x !== id) : [...S.hidden, id]; saveS(); ["hoy", "bodas"].forEach(k => localStorage.removeItem("rv_c_" + k)); }
+  if (a === "color") { S.colors[e.target.dataset.k] = e.target.value; saveS(); }
+  if (e.target.id === "kw") { S.keyword = e.target.value.trim() || "boda"; saveS(); }
+});
+document.addEventListener("input", e => {
+  if (e.target.id === "cq") { const q = e.target.value.toLowerCase(); document.querySelectorAll(".cgroup .file").forEach(f => f.style.display = f.textContent.toLowerCase().includes(q) ? "" : "none"); }
+});
+document.addEventListener("keydown", e => { if (e.key === "Enter" && e.target.id === "q") $('[data-act="search"]').click(); });
+
+function bodaSheet(ev) {
+  const { s } = evDates(ev); const names = (ev.summary || "").replace(new RegExp(S.keyword, "ig"), "").replace(/[-–:]/g, " ").trim();
+  const el = sheet(`<h2 style="margin-top:0">${esc(ev.summary)}</h2><p class="muted">${esc(fmtDay(s))}${ev.location ? " · " + esc(ev.location) : ""}</p>
+    ${ev.description ? `<div class="card" style="white-space:pre-wrap">${esc(ev.description)}</div>` : ""}
+    <h2>Documentos de esta pareja</h2><div id="bd" class="card"><div class="empty spin">Buscando en el Drive…</div></div>
+    <div class="btns"><button class="ghost btn" data-act="close">Cerrar</button><button class="btn" id="b-ed">Editar evento</button></div>`);
+  $("#b-ed", el).onclick = () => { el.remove(); evForm(ev); };
+  const q = names.split(/\s+y\s+|\s+&\s+|\s+/).filter(w => w.length > 2 && !/^(de|del|la|el|los|las)$/i.test(w)).slice(0, 2).join(" ");
+  (q ? G.driveSearch(q) : Promise.resolve([])).then(r => { $("#bd", el).innerHTML = r.length ? r.slice(0, 25).map(f => fileRow(f)).join("") : '<div class="empty">No he encontrado nada con ese nombre</div>'; }).catch(() => { $("#bd", el).innerHTML = '<div class="empty">No se pudo buscar</div>'; });
+}
+
+// ---------- navegación ----------
+const TABS = [["hoy", "Hoy", '<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6L7 7M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4"/>'],
+  ["cal", "Calendario", '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/>'],
+  ["bodas", "Bodas", '<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.600-7 10-7 10z"/>'],
+  ["files", "Archivos", ICON.folder], ["mas", "Más", '<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>']];
+function buildNav() { $("#tabs").innerHTML = TABS.map(([k, l, p]) => `<button data-k="${k}"><svg viewBox="0 0 24 24">${p}</svg>${l}</button>`).join(""); $("#tabs").onclick = e => { const b = e.target.closest("button"); if (b) setTab(b.dataset.k); }; }
+function animate() {
+  const m = main(); if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  m.classList.remove("anim"); void m.offsetWidth; [...m.children].forEach((el, i) => el.style.animationDelay = Math.min(i, 9) * 55 + "ms"); m.classList.add("anim");
+  m.querySelectorAll("[data-count]").forEach(el => { const n = +el.dataset.count, t0 = performance.now(); const f = t => { const k = Math.min(1, (t - t0) / 900); el.textContent = Math.round(n * (1 - Math.pow(1 - k, 3))); if (k < 1) requestAnimationFrame(f); }; requestAnimationFrame(f); });
+  setTimeout(() => m.classList.remove("anim"), 1200);
+}
+function setTab(t) { st.tab = t; st.animNext = true; st.filter = "todo"; if (t !== "files") st.path = []; render(); window.scrollTo(0, 0); }
+async function render() {
+  const nav = ["hoy", "cal", "bodas", "files", "mas"].includes(st.tab) ? st.tab : "mas";
+  document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.k === nav));
+  const obs = new MutationObserver(() => { if (st.animNext && !main().querySelector(".skel")) { st.animNext = false; obs.disconnect(); animate(); } });
+  if (st.animNext) obs.observe(main(), { childList: true });
+  try { await VIEWS[st.tab](); } catch (e) { fail(e); }
+  setTimeout(() => obs.disconnect(), 4000);
+}
+
+async function boot() {
+  buildNav();
+  const r = G.handleRedirect();
+  if (r && !r.ok && r.error !== "state") { /* silencioso fallido */ }
+  if (!G.loadToken()) { if (G.hasEverLoggedIn() && !r && G.trySilentOnce()) return; return showLogin(r && !r.ok && r.error !== "interaction_required" && r.error !== "login_required" ? false : false); }
+  try {
+    st.cals = await G.calendarList();
+    const prim = st.cals.find(c => c.primary); if (prim) G.rememberEmail(prim.id);
+    const cs = cache("sheet"); if (cs) { st.ideas = cache("ideas") || []; st.tareas = cache("tareas") || []; }
+  } catch (e) { return fail(e); }
+  st.animNext = true; render();
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && G.loadToken() && !document.querySelector(".sheet")) render(); else if (document.visibilityState === "visible" && !G.loadToken()) location.reload(); });
+}
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+boot();
