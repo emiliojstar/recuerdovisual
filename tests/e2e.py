@@ -17,7 +17,32 @@ FILES = [
  {"id":"f3","name":"CREATIVO 1-POST.jpg","mimeType":"image/jpeg","modifiedTime":"2026-11-03T12:31:35Z","webViewLink":"https://drive.google.com/file/d/2"},
 ]
 CONTRACTS = [dict(FILES[1]), {"id":"c2","name":"Contrato Lucía y Daniel Firmado.pdf","mimeType":"application/pdf","createdTime":"2025-09-20T11:09:57Z","modifiedTime":"2025-09-20T11:09:57Z","webViewLink":"https://drive.google.com/file/d/3"}]
-state = {"created": [], "sheet": {"Ideas": [], "Tareas": [], "Config": [["persona1","Marina"],["persona2",""]]}, "patched": 0}
+state = {"created": [], "sheet": {"Ideas": [], "Tareas": [], "Config": [["persona1","Marina"],["persona2",""]], "Entregas": []}, "patched": 0}
+# Excel inventado "BODAS CONTRATADAS": años de sección correctos, año de la celda de fecha deliberadamente mal
+def _cell(t, green=False, white=False, serial=None):
+    c = {"formattedValue": t, "effectiveValue": {"stringValue": t}}
+    if serial is not None: c["effectiveValue"] = {"numberValue": serial}
+    if green: c["effectiveFormat"] = {"backgroundColor": {"red": 0, "green": 1, "blue": 0}}
+    if white: c["effectiveFormat"] = {"backgroundColor": {"red": 1, "green": 1, "blue": 1}}
+    return c
+def _row(day, name, reserva, pack, apagar, lugar, video, green, white=False):
+    wrong = day.replace(year=day.year-1) if not (day.month == 2 and day.day == 29) else day
+    serial = (datetime(wrong.year, wrong.month, wrong.day) - datetime(1899,12,30)).days
+    vals = [{}, _cell(str(day.day), serial=serial), _cell(name), _cell(reserva), _cell(pack), _cell(apagar, green=green, white=white), _cell(lugar), _cell(video), _cell("")]
+    return {"values": vals}
+def build_grid():
+    d_ok = now - timedelta(days=10); d_late = now - timedelta(days=30); d_fut = now + timedelta(days=40)
+    items = sorted([(d_ok, "Boda Pareja Uno y Dos", "Reserva de 400€", "1600€ pack oro", "A pagar 1200€", "Almería", "sí vídeo", True),
+                    (d_late, "Boda Pareja Tres y Cuatro", "Reserva de 300€", "1500€ pack oro", "A pagar 1200€", "Granada", "no hay vídeo", False),
+                    (d_fut, "Boda Pareja Cinco y Seis", "Reserva de 500€", "2500€ pack oro", "A pagar 2000€", "Murcia", "sí vídeo", False)], key=lambda x: x[0])
+    rows = []; y = None
+    for d, *rest in items:
+        if d.year != y:
+            y = d.year; rows.append({"values": [_cell(str(y))]})
+        rows.append(_row(d.date(), *rest[:-1], green=rest[-1], white=(rest[-1] is False and d == items[0][0])))
+    rows.append({"values": [{}, _cell("CONTACTAR EN ABRIL"), {}, _cell("Nota sin fecha")]})
+    return rows
+GRID = build_grid()
 
 def handle(route, request):
     u = request.url; m = request.method
@@ -32,12 +57,14 @@ def handle(route, request):
         b = json.loads(request.post_data); b["id"] = "new%d" % len(state["created"]); b["status"]="confirmed"; state["created"].append(b); return j(b)
     if "/events/" in u and m in ("PUT","DELETE"): return j({}, 200 if m=="PUT" else 204) if m=="PUT" else route.fulfill(status=204, headers={"access-control-allow-origin":"*"})
     if "sheets.googleapis.com" in u:
+        if "/spreadsheets/BX1" in u and "includeGridData" in u: return j({"sheets":[{"properties":{"title":"Hoja 2"},"data":[{"rowData":GRID}]}]})
+        if re.search(r"/spreadsheets/SH1\?fields=sheets", u) and m == "GET": return j({"sheets":[{"properties":{"title":t}} for t in ["Ideas","Tareas","Config","Entregas"]]})
         if m == "POST" and u.endswith("/spreadsheets"): return j({"spreadsheetId":"SH1"})
         mm = re.search(r"/values/(\w+)!A1:append", u)
         if mm: state["sheet"][mm.group(1)].append(json.loads(request.post_data)["values"][0]); return j({})
         mm = re.search(r"/values/(\w+)!A1:Z2000", u)
         if mm:
-            heads = {"Ideas":["id","titulo","descripcion","estado","etiqueta","autor","fecha"],"Tareas":["id","titulo","responsable","limite","hecha","creada"],"Config":["clave","valor"]}
+            heads = {"Ideas":["id","titulo","descripcion","estado","etiqueta","autor","fecha"],"Tareas":["id","titulo","responsable","limite","hecha","creada"],"Config":["clave","valor"],"Entregas":["id","clave","pareja","fecha","fotos","video","nota"]}
             return j({"values":[heads[mm.group(1)]] + state["sheet"][mm.group(1)]})
         mm = re.search(r"/values/(\w+)!A(\d+)\?valueInputOption", u)
         if mm and m == "PUT":
@@ -46,6 +73,7 @@ def handle(route, request):
             state["patched"] += 1; return j({})
         return j({})
     if "/drive/v3/files" in u:
+        if "BODAS" in u: return j({"files":[{"id":"BX1","name":"BODAS CONTRATADAS","webViewLink":"https://docs.google.com/spreadsheets/d/BX1/edit"}]})
         if "spreadsheet" in u and "name+%3D" in u or "application%2Fvnd.google-apps.spreadsheet" in u: return j({"files":[]}) if not state.get("sheetmade") else j({"files":[{"id":"SH1"}]})
         if "viewedByMeTime" in u: return j({"files":FILES[1:]})
         if "contrato" in u: return j({"files":CONTRACTS})
@@ -106,6 +134,27 @@ def run():
             # sin sesión
             ctx2 = b.new_context(viewport={"width":390,"height":844}); p2 = ctx2.new_page(); p2.goto("http://localhost:8123/"); p2.wait_for_selector("[data-act=login]")
             check(True, "Sin sesión muestra botón de Google")
+            # Hoy: tarjetas de entregas y cobros
+            pg.click("#tabs button[data-k=hoy]"); pg.wait_for_selector(".stat"); pg.wait_for_timeout(1500)
+            ht = pg.inner_text("#main"); check("Entregas pendientes" in ht and "Cobros" in ht, "Hoy muestra tarjetas de Entregas y Cobros")
+            check("Pareja Tres" not in ht, "Hoy no vuelca nombres de clientes en las tarjetas")
+            # Cobros desde el Excel
+            pg.click("#tabs button[data-k=bodas]"); pg.wait_for_selector(".seg"); pg.click(".seg button:has-text('Cobros')"); pg.wait_for_selector(".cob")
+            ct = pg.inner_text("#main")
+            check("Pareja Cinco y Seis" in ct and "Pareja Tres y Cuatro" in ct and "Pareja Uno y Dos" not in ct, "Cobros pendientes: solo las no verdes")
+            check("1.200 €" in ct and "Sin cobrar" in ct, "Cobros marca la boda hecha sin cobrar con su importe")
+            check("Nota sin fecha" not in ct, "Cobros ignora filas sin fecha")
+            pg.screenshot(path="/tmp/rv_cobros.png")
+            pg.click("[data-act=cf][data-k=cobr]"); pg.wait_for_selector(".cob"); check("Pareja Uno y Dos" in pg.inner_text("#main") and "Pareja Cinco" not in pg.inner_text("#main"), "Cobros cobradas: la verde")
+            pg.click(".cob"); pg.wait_for_selector(".kv"); check("Reserva de 400€" in pg.inner_text(".sheet"), "Detalle de cobro muestra los datos del Excel"); pg.click(".sheet [data-act=close]")
+            # Entregas
+            pg.click(".seg button:has-text('Entregas')"); pg.wait_for_selector("[data-act=ent-new]"); pg.wait_for_timeout(1500)
+            check("Por seleccionar" in pg.inner_text("#main") and "Por revisar" in pg.inner_text("#main"), "Entregas: fases de fotos y vídeo")
+            pg.click(".sug [data-act=ent-add] >> nth=0"); until(lambda: len(state["sheet"]["Entregas"])>=1)
+            check(len(state["sheet"]["Entregas"]) == 1, "Entregas: añadir boda reciente del Excel a la hoja")
+            pg.wait_for_selector(".ent-ok, [data-act=ent-next]"); pg.screenshot(path="/tmp/rv_entregas.png")
+            pg.click("[data-act=ent-next] >> nth=0"); until(lambda: state["sheet"]["Entregas"][0][4] == "editar")
+            check(state["sheet"]["Entregas"][0][4] == "editar", "Entregas: avanzar fotos a «Por editar»")
             # deslizar hacia abajo para actualizar
             pg.click("#tabs button[data-k=hoy]"); pg.wait_for_timeout(500); pg.evaluate("window.scrollTo(0,0); window.__mark=1")
             pg.evaluate("""()=>{const mk=(t,y)=>{const tc=new Touch({identifier:1,target:document.body,clientX:100,clientY:y});return new TouchEvent(t,{touches:t==='touchend'?[]:[tc],changedTouches:[tc],bubbles:true})};

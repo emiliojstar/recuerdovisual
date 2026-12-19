@@ -106,3 +106,31 @@ nav.tabs button.on svg{transform:translateY(-2px) scale(1.12)}
 #ptr span{width:18px;height:18px;border:2.5px solid var(--line);border-top-color:var(--accent);border-radius:50%}
 #ptr.go span{animation:ptrspin .7s linear infinite}
 @keyframes ptrspin{to{transform:rotate(360deg)}}
+
+/* bodas · entregas · cobros */
+.seg{display:flex;background:#efe6dd;border-radius:12px;padding:3px;margin:8px 0 6px}
+.seg button{flex:1;border:0;background:transparent;border-radius:9px;padding:8px 4px;font-size:14px;font-weight:600;color:var(--muted,#8a7f76)}
+.seg button.on{background:#fff;color:var(--ink);box-shadow:0 1px 4px rgba(80,40,30,.12)}
+.statrow{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0}
+.stat{display:block;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px 14px;color:var(--ink);text-decoration:none;cursor:pointer}
+.stat .num{font-family:var(--serif);font-size:26px;line-height:1.15;margin:2px 0;color:var(--accent)}
+.stat .s2{font-size:13px;color:var(--muted,#8a7f76)}
+.stat.warn{background:#fbeeea;border-color:#f0d0c8}
+.stat:active{transform:scale(.98)}
+.dt{flex:none;width:44px;text-align:center;line-height:1.1}
+.dt b{display:block;font-family:var(--serif);font-size:22px;color:var(--ink)}
+.dt span{font-size:12px;text-transform:uppercase;letter-spacing:.6px;color:var(--muted,#8a7f76)}
+.amt{flex:none;text-align:right;display:flex;flex-direction:column;align-items:flex-end;gap:4px}
+.amt b{font-size:16px}
+.prog{height:8px;background:#efe6dd;border-radius:99px;margin-top:10px;overflow:hidden}
+.prog i{display:block;height:100%;background:linear-gradient(90deg,var(--coral),var(--accent));border-radius:99px;transition:width .8s ease}
+.note{font-size:13px;margin:14px 4px}
+.kv{display:flex;gap:12px;padding:7px 0;border-bottom:1px solid var(--line)}.kv:last-child{border:0}
+.kv span{flex:none;width:96px;color:var(--muted,#8a7f76);font-size:14px}.kv div{flex:1;font-size:15px}
+.gh{display:flex;align-items:center;gap:8px;font-weight:600;margin:14px 4px 6px}
+.gh i{width:10px;height:10px;border-radius:50%}
+.cnt{margin-left:auto;font-size:13px;background:#efe6dd;border-radius:99px;padding:1px 9px;font-weight:600}
+.gempty{margin:0 4px 6px;font-size:14px;color:var(--muted,#8a7f76)}
+.nxt{flex:none;border:1px solid var(--accent);color:var(--accent);background:#fff;border-radius:99px;padding:6px 11px;font-size:13px;font-weight:600;white-space:nowrap}
+.nxt:active{background:var(--accent);color:#fff}
+.sug{background:#fbf3ec}

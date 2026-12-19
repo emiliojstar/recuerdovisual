@@ -1,6 +1,7 @@
 import { CONFIG } from "./config.js";
 import * as G from "./google.js";
 import { initPull } from "./pull.js";
+import { parseGrid, keyOf, eur } from "./bodas.js";
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -92,8 +93,10 @@ async function viewHoy() {
   const wed = wedAll.filter(e => classify(e) === "boda");
   cache("hoy", { events, wed, recent });
   if (st.tab === "hoy") paintHoy(events, wed, recent);
+  refreshSide().catch(e => e instanceof G.AuthError && showLogin(true));
 }
 function paintHoy(events, wed, recent) {
+  st.lastHoy = [events, wed, recent];
   remember(events); remember(wed);
   const today = sod(new Date());
   const days = [0, 1, 2, 3, 4, 5, 6, 7].map(i => addDays(today, i));
@@ -106,6 +109,7 @@ function paintHoy(events, wed, recent) {
       <div class="row"><div class="big" data-count="${n}">${n}</div><div class="grow"><div style="font-family:var(--serif);font-size:19px">${esc(next.summary)}</div>
       <div class="muted">${n === 0 ? "¡Es hoy!" : n === 1 ? "día" : "días"} · ${esc(fmtDay(evDates(next).s))}</div></div></div></div>`;
   }
+  h += sideCards();
   h += `<div class="tiles">${[["contratos","Contratos",'<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5M9 13h8M9 17h6"/>'],["ideas","Ideas de reels",'<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.500c.700.700 1 1.500 1 2.500h6c0-1 .3-1.800 1-2.500A6 6 0 0 0 12 3z"/>'],["tareas","Tareas",'<path d="M5 12l4 4 10-10"/>'],["files","Archivos",ICON.folder]].map(([t,l,p]) => `<a class="tile" data-act="go" data-t="${t}"><svg viewBox="0 0 24 24">${p}</svg><span>${l}</span></a>`).join("")}</div>`;
   h += `<h2>Hoy</h2><div class="card">${hoyEv.length ? hoyEv.map(e => evRow(e)).join("") : '<div class="empty">Nada apuntado para hoy</div>'}</div>`;
   const rest = days.slice(1).map(d => ({ d, l: events.filter(e => evOnDay(e, d)) })).filter(x => x.l.length);
@@ -155,7 +159,7 @@ function paintBodas(evs) {
   const fut = evs.filter(e => evDates(e).e >= today), past = evs.filter(e => evDates(e).e < today).reverse();
   const card = e => { const s = evDates(e).s, n = Math.round((sod(s) - today) / 864e5);
     return `<div class="ev" data-act="boda" data-id="${esc(e.id)}" data-cal="${esc(e._cal)}"><div class="bar" style="background:${S.colors.boda}"></div><div class="grow"><div class="t">${esc(e.summary)}</div><div class="s">${esc(fmtDay(s))}${e.location ? " · " + esc(e.location) : ""}</div></div>${n >= 0 ? `<span class="muted">${n} d</span>` : ""}</div>`; };
-  let h = `<h1>Bodas</h1><p class="muted">${fut.length} próximas · ${past.length} pasadas</p><h2>Próximas</h2><div class="card">${fut.length ? fut.map(card).join("") : `<div class="empty">No hay bodas futuras con “${esc(S.keyword)}” en el título</div>`}</div>`;
+  let h = `<h1>Bodas</h1>${seg("bodas")}<p class="muted">${fut.length} próximas · ${past.length} pasadas</p><h2>Próximas</h2><div class="card">${fut.length ? fut.map(card).join("") : `<div class="empty">No hay bodas futuras con “${esc(S.keyword)}” en el título</div>`}</div>`;
   const byYear = {}; past.forEach(e => (byYear[evDates(e).s.getFullYear()] ||= []).push(e));
   Object.keys(byYear).sort((a, b) => b - a).forEach(y => h += `<h2>${y} <span class="muted">· ${byYear[y].length}</span></h2><div class="card">${byYear[y].map(card).join("")}</div>`);
   main().innerHTML = h;
@@ -218,9 +222,10 @@ async function ensureSheet() {
   try { st.sheetId = await G.findOrCreateSheet(); await loadSheetData(); return true; } catch (e) { fail(e); return false; }
 }
 async function loadSheetData() {
-  const [i, t, c] = await Promise.all([G.readTab(st.sheetId, "Ideas"), G.readTab(st.sheetId, "Tareas"), G.readTab(st.sheetId, "Config")]);
+  const [i, t, c, e] = await Promise.all([G.readTab(st.sheetId, "Ideas"), G.readTab(st.sheetId, "Tareas"), G.readTab(st.sheetId, "Config"), G.readTab(st.sheetId, "Entregas")]);
   st.ideas = i; st.tareas = t; st.people = c.filter(x => x.clave.startsWith("persona") && x.valor).map(x => x.valor);
   cache("ideas", i); cache("tareas", t);
+  st.entregas = e; cache("entregas", e);
 }
 const ESTADOS = ["idea", "grabando", "editado", "publicado"];
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
@@ -245,6 +250,146 @@ function paintTareas() {
   main().innerHTML = `<h1>Tareas</h1><div class="card">${open.map(taskRow).join("") || '<div class="empty">Todo al día ✓</div>'}</div>${done.length ? `<h2>Hechas</h2><div class="card">${done.slice(-10).map(taskRow).join("")}</div>` : ""}<button class="btn fab" data-act="new-task">+</button>`;
 }
 
+// ---- Bodas · Entregas · Cobros ----
+const seg = a => `<div class="seg">${[["bodas", "Bodas"], ["entregas", "Entregas"], ["cobros", "Cobros"]].map(([k, l]) => `<button class="${a === k ? "on" : ""}" data-act="go" data-t="${k}">${l}</button>`).join("")}</div>`;
+const pl = n => n + (n === 1 ? " boda" : " bodas");
+const fmtShort = f => { if (!f) return ""; const d = new Date(f + "T00:00:00"); return `${d.getDate()} ${MESES[d.getMonth()].slice(0, 3)} ${d.getFullYear()}`; };
+const daysFrom = f => Math.round((sod(new Date()) - new Date(f + "T00:00:00")) / 864e5);
+
+async function loadBodasX() {
+  const c = cache("bodasx"); if (c && !st.bx) st.bx = c;
+  try {
+    const file = (st.bx && st.bx.file) || await G.findBodasFile();
+    if (!file) { st.bx = { missing: true }; return; }
+    const items = parseGrid(await G.readBodasGrid(file.id));
+    st.bx = { items, file }; cache("bodasx", st.bx);
+  } catch (e) {
+    if (e instanceof G.AuthError) throw e;
+    if (st.bx && st.bx.file && /not found|404/i.test(e.message)) { st.bx = null; cache("bodasx", null); }
+    else if (!st.bx || !st.bx.items) st.bx = { error: e.message };
+  }
+}
+const cobItems = () => ((st.bx && st.bx.items) || []).filter(x => x.apagar != null || x.total != null);
+
+// ---- Cobros (lee el Excel "BODAS CONTRATADAS", solo lectura) ----
+async function viewCobros() {
+  if (!st.bx) st.bx = cache("bodasx");
+  paintCobros();
+  await loadBodasX();
+  if (st.tab === "cobros") paintCobros();
+}
+const cobState = (x, hoy) => x.paid ? ["Cobrado", "#7d8b73"] : x.fecha < hoy ? ["Sin cobrar", "#b5655a"] : ["Pendiente", "#c08a3e"];
+function cobRow(x, hoy) {
+  const d = new Date(x.fecha + "T00:00:00"), [lab, col] = cobState(x, hoy);
+  return `<div class="ev cob" data-act="cob" data-k="${esc(x.key)}"><div class="dt"><b>${d.getDate()}</b><span>${MESES[d.getMonth()].slice(0, 3)}</span></div>
+    <div class="grow"><div class="t">${esc(x.pareja)}</div><div class="s">${esc([x.tipo !== "Boda" ? x.tipo : "", x.lugar, x.reserva].filter(Boolean).join(" · "))}${x.nota ? ` · <em>${esc(x.nota)}</em>` : ""}</div></div>
+    <div class="amt"><b>${x.apagar != null ? eur(x.apagar) : "—"}</b><span class="pill" style="background:${col}">${lab}</span></div></div>`;
+}
+function paintCobros() {
+  const head = `<h1>Cobros</h1>${seg("cobros")}`;
+  const b = st.bx;
+  if (!b) return main().innerHTML = head + `<div class="skel"><i></i><i></i><i></i></div>`;
+  if (b.missing) return main().innerHTML = head + `<div class="banner">No encuentro el documento «${esc(CONFIG.BODAS_FILE_NAME)}» en este Drive. Compártelo con la cuenta con la que has entrado.</div>`;
+  if (b.error && !b.items) return main().innerHTML = head + `<div class="banner">No he podido leer el Excel: ${esc(b.error)}</div>`;
+  const hoy = ymd(new Date()), all = cobItems(), years = [...new Set(all.map(x => x.fecha.slice(0, 4)))].sort();
+  const f = st.cf || "pend", y = st.cy || "todas";
+  const inYear = all.filter(x => y === "todas" || x.fecha.startsWith(y));
+  const unpaid = all.filter(x => !x.paid), late = unpaid.filter(x => x.fecha < hoy && x.apagar != null);
+  const sum = l => l.reduce((s, x) => s + (x.apagar || 0), 0);
+  const list = inYear.filter(x => f === "todo" || (f === "pend" ? !x.paid : x.paid)).sort((a, c) => f === "cobr" ? (a.fecha < c.fecha ? 1 : -1) : (a.fecha < c.fecha ? -1 : 1));
+  const py = y === "todas" ? String(new Date().getFullYear()) : y, ofYear = all.filter(x => x.fecha.startsWith(py) && x.apagar != null);
+  const done = sum(ofYear.filter(x => x.paid)), tot = sum(ofYear), pct = tot ? Math.round(done * 100 / tot) : 0;
+  let h = head + `<div class="statrow"><div class="stat"><div class="muted">Por cobrar (próximas bodas)</div><div class="num">${eur(sum(unpaid.filter(x => x.fecha >= hoy)))}</div><div class="s2">${pl(unpaid.filter(x => x.fecha >= hoy && x.apagar != null).length)}</div></div>
+    <div class="stat ${late.length ? "warn" : ""}"><div class="muted">Hechas sin cobrar</div><div class="num">${late.length ? eur(sum(late)) : "Al día ✓"}</div><div class="s2">${late.length ? pl(late.length) : "Nada atrasado"}</div></div></div>
+    <div class="card"><div class="row"><div class="grow muted">Cobrado en ${py}</div><b>${eur(done)}</b><span class="muted">&nbsp;de ${eur(tot)}</span></div><div class="prog"><i style="width:${pct}%"></i></div></div>
+    <div class="chips">${[["pend", "Pendientes"], ["cobr", "Cobradas"], ["todo", "Todas"]].map(([k, l]) => `<button class="chip ${f === k ? "on" : ""}" data-act="cf" data-k="${k}">${l}</button>`).join("")}</div>
+    <div class="chips">${["todas", ...years].map(k => `<button class="chip ${y === k ? "on" : ""}" data-act="cy" data-k="${k}">${k === "todas" ? "Todos los años" : k}</button>`).join("")}</div>`;
+  if (y === "todas") {
+    const g = {}; list.forEach(x => (g[x.fecha.slice(0, 4)] ||= []).push(x));
+    Object.keys(g).sort((a, c) => f === "cobr" ? c - a : a - c).forEach(k => h += `<h2>${k} <span class="muted">· ${g[k].length}</span></h2><div class="card">${g[k].map(x => cobRow(x, hoy)).join("")}</div>`);
+  } else h += `<div class="card">${list.map(x => cobRow(x, hoy)).join("")}</div>`;
+  if (!list.length) h += `<div class="empty">Nada en esta lista</div>`;
+  h += `<p class="muted note">El estado sale del color de la celda «A pagar» en tu Excel (verde = cobrado). Los colores son orientativos: si algo no cuadra, se corrige en el Excel y aquí se actualiza al volver a entrar.</p>
+    ${b.file && b.file.webViewLink ? `<a class="btn ghost" style="display:block;text-align:center;text-decoration:none" href="${esc(b.file.webViewLink)}" target="_blank" rel="noopener">Abrir el Excel</a>` : ""}`;
+  main().innerHTML = h;
+}
+function cobSheet(x) {
+  const hoy = ymd(new Date()), [lab, col] = cobState(x, hoy);
+  const r = (l, v) => v ? `<div class="kv"><span>${l}</span><div>${esc(v)}</div></div>` : "";
+  const el = sheet(`<h2 style="margin-top:0">${esc(x.pareja)}</h2><p class="muted">${esc(fmtShort(x.fecha))}${x.lugar ? " · " + esc(x.lugar) : ""}</p>
+    <span class="pill" style="background:${col}">${lab}</span><div class="card" style="margin-top:12px">${r("Reserva", x.reserva)}${r("Pack", x.pack)}${r("A pagar", x.apagarTxt)}${r("Vídeo", x.videoTxt)}${r("Pre / postboda", x.extras)}</div>
+    <div class="btns"><button class="ghost btn" data-act="close">Cerrar</button>${st.bx.file && st.bx.file.webViewLink ? `<a class="btn" style="text-decoration:none;text-align:center" href="${esc(st.bx.file.webViewLink)}" target="_blank" rel="noopener">Abrir el Excel</a>` : ""}</div>`);
+  return el;
+}
+
+// ---- Entregas (se guardan en la hoja de la app) ----
+const FOTO = [["seleccionar", "Por seleccionar"], ["editar", "Por editar"], ["revisar", "Por revisar"], ["entregado", "Entregadas"], ["no", "No hay fotos"]];
+const VID = [["editar", "Por editar"], ["revisar", "Por revisar"], ["entregado", "Entregado"], ["no", "No hay vídeo"]];
+const AREAS = { fotos: FOTO, video: VID };
+const STAGE_COL = { seleccionar: "#c08a3e", editar: "#5f7a8a", revisar: "#b5655a" };
+const lab = (a, c) => ((AREAS[a].find(x => x[0] === c)) || [])[1] || "";
+const pendStage = (a, c) => AREAS[a].slice(0, a === "fotos" ? 3 : 2).some(x => x[0] === c);
+const nextStage = (a, c) => { const l = AREAS[a], i = l.findIndex(x => x[0] === c); return l[i + 1] && l[i + 1][0] !== "no" ? l[i + 1] : null; };
+const entPending = E => E.filter(x => pendStage("fotos", x.fotos) || pendStage("video", x.video));
+async function viewEntregas() {
+  st.entregas = cache("entregas") || st.entregas || []; paintEntregas();
+  if (await ensureSheet() && st.tab === "entregas") { await loadSheetData(); paintEntregas(); }
+  if (st.tab === "entregas") { await loadBodasX().catch(() => {}); if (st.tab === "entregas") paintEntregas(); }
+}
+function entRow(x, area) {
+  const nx = nextStage(area, x[area]), n = x.fecha ? daysFrom(x.fecha) : null;
+  return `<div class="ev" data-act="ent" data-id="${esc(x.id)}"><div class="grow"><div class="t">${esc(x.pareja)}</div><div class="s">${esc(fmtShort(x.fecha))}${n > 0 ? ` · hace ${n} d` : ""}${x.nota ? " · " + esc(x.nota) : ""}</div></div>
+    ${nx ? `<button class="nxt" data-act="ent-next" data-id="${esc(x.id)}" data-a="${area}">${nx[0] === "entregado" ? "Entregar ✓" : "→ " + nx[1]}</button>` : ""}</div>`;
+}
+const candidates = (maxDays) => { const have = new Set((st.entregas || []).map(x => x.clave)), hoy = ymd(new Date());
+  return ((st.bx && st.bx.items) || []).filter(x => x.fecha <= hoy && daysFrom(x.fecha) <= maxDays && !have.has(x.key)).sort((a, b) => (a.fecha < b.fecha ? 1 : -1)); };
+function paintEntregas() {
+  const E = st.entregas || [];
+  const grp = (area, code) => { const l = E.filter(x => x[area] === code).sort((a, b) => ((a.fecha || "") < (b.fecha || "") ? -1 : 1));
+    return `<div class="grp"><div class="gh"><i style="background:${STAGE_COL[code]}"></i>${lab(area, code)}<span class="cnt">${l.length}</span></div>${l.length ? `<div class="card">${l.map(x => entRow(x, area)).join("")}</div>` : '<div class="gempty">Nada por aquí</div>'}</div>`; };
+  const nF = E.filter(x => pendStage("fotos", x.fotos)).length, nV = E.filter(x => pendStage("video", x.video)).length;
+  const sug = candidates(21).slice(0, 3);
+  const dn = E.filter(x => !pendStage("fotos", x.fotos) && !pendStage("video", x.video)).sort((a, b) => ((a.fecha || "") < (b.fecha || "") ? 1 : -1)).slice(0, 8);
+  main().innerHTML = `<h1>Entregas</h1>${seg("entregas")}
+    ${sug.length ? `<div class="card sug"><div class="muted">Bodas recientes sin añadir</div>${sug.map(x => `<div class="ev" data-act="ent-add" data-k="${esc(x.key)}"><div class="grow"><div class="t">${esc(x.pareja)}</div><div class="s">${esc(fmtShort(x.fecha))}</div></div><span class="pill" style="background:var(--accent)">Añadir</span></div>`).join("")}</div>` : ""}
+    <h2>Fotos <span class="muted">· ${nF} pendientes</span></h2>${["seleccionar", "editar", "revisar"].map(c => grp("fotos", c)).join("")}
+    <h2>Vídeo <span class="muted">· ${nV} pendientes</span></h2>${["editar", "revisar"].map(c => grp("video", c)).join("")}
+    ${dn.length ? `<h2>Entregadas</h2><div class="card">${dn.map(x => `<div class="ev" data-act="ent" data-id="${esc(x.id)}"><div class="grow"><div class="t">${esc(x.pareja)}</div><div class="s">${esc(fmtShort(x.fecha))}</div></div><span class="pill" style="background:#7d8b73">Todo entregado</span></div>`).join("")}</div>` : ""}
+    <button class="btn fab" data-act="ent-new" aria-label="Añadir a entregas">+</button>`;
+}
+async function addEntry(o) {
+  const e = { id: uid(), clave: o.clave, pareja: o.pareja, fecha: o.fecha, fotos: o.fotos || "seleccionar", video: o.video || "editar", nota: o.nota || "" };
+  await G.appendRow(st.sheetId, "Entregas", e); await loadSheetData();
+}
+function entAddSheet() {
+  const c = candidates(150).slice(0, 40);
+  const el = sheet(`<h2 style="margin-top:0">Añadir a entregas</h2>${c.length ? `<div class="card">${c.map(x => `<div class="ev" data-act="ent-add" data-k="${esc(x.key)}"><div class="grow"><div class="t">${esc(x.pareja)}</div><div class="s">${esc(fmtShort(x.fecha))}${x.lugar ? " · " + esc(x.lugar) : ""}</div></div><span class="pill" style="background:var(--accent)">Añadir</span></div>`).join("")}</div>` : '<p class="muted">No hay bodas recientes del Excel pendientes de añadir.</p>'}
+    <div class="btns"><button class="ghost btn" data-act="close">Cerrar</button><button class="btn" id="ent-man">Otra pareja…</button></div>`);
+  $("#ent-man", el).onclick = () => { el.remove(); simpleForm("Nueva entrega", [{ k: "pareja", l: "Pareja" }, { k: "fecha", l: "Fecha de la boda", t: "date", v: ymd(new Date()) }, { k: "nota", l: "Nota (opcional)" }],
+    async v => { if (!v.fecha) throw new Error("Falta la fecha"); await addEntry({ clave: keyOf(v.fecha, v.pareja), pareja: v.pareja, fecha: v.fecha, nota: v.nota }); }); };
+}
+function entForm(x) {
+  const L = a => AREAS[a].map(o => o[1]), code = (a, l) => (AREAS[a].find(o => o[1] === l) || [])[0];
+  simpleForm("Editar entrega", [{ k: "pareja", l: "Pareja", v: x.pareja }, { k: "fotos", l: "Fotos", o: L("fotos"), v: lab("fotos", x.fotos) }, { k: "video", l: "Vídeo", o: L("video"), v: lab("video", x.video) }, { k: "nota", l: "Nota", v: x.nota }],
+    async v => { Object.assign(x, { pareja: v.pareja, fotos: code("fotos", v.fotos), video: code("video", v.video), nota: v.nota }); await G.updateRow(st.sheetId, "Entregas", x._row, x); await loadSheetData(); },
+    async () => { await G.clearRow(st.sheetId, "Entregas", x._row); await loadSheetData(); });
+}
+function sideCards() {
+  const E = st.entregas || cache("entregas") || [], pF = E.filter(x => pendStage("fotos", x.fotos)).length, pV = E.filter(x => pendStage("video", x.video)).length;
+  const bx = (st.bx && st.bx.items) || (cache("bodasx") || {}).items, hoy = ymd(new Date());
+  const late = (bx || []).filter(x => !x.paid && x.fecha < hoy && x.apagar != null), sum = late.reduce((s, x) => s + x.apagar, 0);
+  return `<div class="statrow"><a class="stat" data-act="go" data-t="entregas"><div class="muted">Entregas pendientes</div><div class="num">${pF + pV}</div><div class="s2">Fotos ${pF} · Vídeo ${pV}</div></a>
+    <a class="stat ${late.length ? "warn" : ""}" data-act="go" data-t="cobros"><div class="muted">Cobros</div><div class="num">${!bx ? "Ver" : late.length ? eur(sum) : "Al día ✓"}</div><div class="s2">${!bx ? "Abre la sección" : late.length ? pl(late.length) + " hechas sin cobrar" : "Nada atrasado"}</div></a></div>`;
+}
+async function refreshSide() {
+  if (st.sideAt && Date.now() - st.sideAt < 60000) return; st.sideAt = Date.now();
+  const sig = () => JSON.stringify([st.entregas, st.tareas, st.bx && st.bx.items && st.bx.items.map(x => x.paid)]);
+  const before = sig();
+  try { if (!st.sheetId) st.sheetId = await G.findOrCreateSheet(); await loadSheetData(); } catch (e) { if (e instanceof G.AuthError) throw e; }
+  try { await loadBodasX(); } catch (e) { if (e instanceof G.AuthError) throw e; }
+  if (st.tab === "hoy" && st.lastHoy && sig() !== before) paintHoy(...st.lastHoy);
+}
+
 function viewMas() {
   const li = (t, a, d) => `<a data-act="go" data-t="${a}"><div class="grow"><div style="font-weight:600">${t}</div><div class="muted">${d}</div></div><span class="muted">›</span></a>`;
   main().innerHTML = `<h1>Más</h1><div class="card menu">${li("Contratos", "contratos", "Por año, con buscador")}${li("Ideas de reels", "ideas", "Lista compartida")}${li("Tareas", "tareas", "Para Marina y para ti")}${li("Ajustes", "ajustes", "Cuenta, calendarios y colores")}</div>`;
@@ -256,7 +401,7 @@ function viewAjustes() {
     <h2>Personas (tareas e ideas)</h2><div class="card"><label>Persona 1</label><input id="p1" value="${esc(st.people[0] || "")}"><label>Persona 2</label><input id="p2" value="${esc(st.people[1] || "")}"><button class="btn" style="margin-top:12px" data-act="save-people">Guardar nombres</button></div>
     <h2>Cuenta</h2><div class="card"><button class="ghost btn" data-act="logout" style="width:100%">Cerrar sesión</button></div>`;
 }
-const VIEWS = { hoy: viewHoy, cal: viewCal, bodas: viewBodas, files: () => viewFiles(), mas: viewMas, contratos: viewContratos, ideas: viewIdeas, tareas: viewTareas, ajustes: viewAjustes };
+const VIEWS = { hoy: viewHoy, cal: viewCal, bodas: viewBodas, entregas: viewEntregas, cobros: viewCobros, files: () => viewFiles(), mas: viewMas, contratos: viewContratos, ideas: viewIdeas, tareas: viewTareas, ajustes: viewAjustes };
 
 function fail(e) {
   if (e instanceof G.AuthError) return showLogin(true);
@@ -315,6 +460,15 @@ document.addEventListener("click", async e => {
   if (act === "ev") { const ev = eventsById.get(D.cal + "|" + D.id); if (ev) evForm(ev); return; }
   if (act === "boda") { const ev = eventsById.get(D.cal + "|" + D.id); if (ev) bodaSheet(ev); return; }
   if (act === "new-ev") return evForm(null);
+  if (act === "cf") { st.cf = D.k; return paintCobros(); }
+  if (act === "cy") { st.cy = D.k; return paintCobros(); }
+  if (act === "cob") { const x = cobItems().find(v => v.key === D.k); if (x) cobSheet(x); return; }
+  if (act === "ent-new") return entAddSheet();
+  if (act === "ent") { const x = st.entregas.find(v => v.id === D.id); if (x) entForm(x); return; }
+  if (act === "ent-add") { const x = ((st.bx && st.bx.items) || []).find(v => v.key === D.k); if (!x) return;
+    const sh = a.closest(".sheet"); try { await addEntry({ clave: x.key, pareja: x.pareja, fecha: x.fecha, video: x.video === "no" ? "no" : "editar" }); if (sh) sh.remove(); toast("Añadida a entregas"); render(); } catch (er) { toast("Error: " + er.message); } return; }
+  if (act === "ent-next") { e.stopPropagation(); const x = st.entregas.find(v => v.id === D.id); if (!x) return; const nx = nextStage(D.a, x[D.a]); if (!nx) return; x[D.a] = nx[0]; render();
+    try { await G.updateRow(st.sheetId, "Entregas", x._row, x); cache("entregas", st.entregas); } catch (er) { toast("Error: " + er.message); } return; }
   if (act === "day") { st.sel = new Date(D.d + "T00:00:00"); return viewCal(); }
   if (act === "prev" || act === "next") { st.month = new Date(st.month.getFullYear(), st.month.getMonth() + (act === "next" ? 1 : -1), 1); st.sel = st.month; return viewCal(); }
   if (act === "filter") { st.filter = D.k; return viewCal(); }
@@ -373,7 +527,7 @@ function animate() {
 }
 function setTab(t) { st.tab = t; st.animNext = true; st.filter = "todo"; if (t !== "files") st.path = []; render(); window.scrollTo(0, 0); }
 async function render() {
-  const nav = ["hoy", "cal", "bodas", "files", "mas"].includes(st.tab) ? st.tab : "mas";
+  const nav = ["entregas", "cobros"].includes(st.tab) ? "bodas" : ["hoy", "cal", "bodas", "files", "mas"].includes(st.tab) ? st.tab : "mas";
   document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.k === nav));
   const obs = new MutationObserver(() => { if (st.animNext && !main().querySelector(".skel")) { st.animNext = false; obs.disconnect(); animate(); } });
   if (st.animNext) obs.observe(main(), { childList: true });

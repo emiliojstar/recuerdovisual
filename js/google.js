@@ -156,6 +156,7 @@ export const TABS = {
   Ideas: ["id", "titulo", "descripcion", "estado", "etiqueta", "autor", "fecha"],
   Tareas: ["id", "titulo", "responsable", "limite", "hecha", "creada"],
   Config: ["clave", "valor"],
+  Entregas: ["id", "clave", "pareja", "fecha", "fotos", "video", "nota"],
 };
 
 export async function findOrCreateSheet() {
@@ -164,7 +165,7 @@ export async function findOrCreateSheet() {
     fields: "files(id,name)", pageSize: "5",
   });
   const found = (await api(`${DRV}/files?${p}`)).files || [];
-  if (found.length) return found[0].id;
+  if (found.length) { await ensureTabs(found[0].id); return found[0].id; }
   const created = await api(SHEETS, {
     method: "POST",
     body: JSON.stringify({
@@ -184,6 +185,16 @@ export async function findOrCreateSheet() {
     method: "PUT", body: JSON.stringify({ values: [["persona1", "Marina"], ["persona2", ""]] }),
   });
   return id;
+}
+
+// Añade a una hoja ya existente las pestañas nuevas (p. ej. Entregas) sin tocar lo que hay
+async function ensureTabs(id) {
+  const r = await api(`${SHEETS}/${id}?fields=sheets.properties.title`);
+  const have = new Set((r.sheets || []).map(s => s.properties.title));
+  const missing = Object.keys(TABS).filter(t => !have.has(t));
+  if (!missing.length) return;
+  await api(`${SHEETS}/${id}:batchUpdate`, { method: "POST", body: JSON.stringify({ requests: missing.map(t => ({ addSheet: { properties: { title: t } } })) }) });
+  await api(`${SHEETS}/${id}/values:batchUpdate`, { method: "POST", body: JSON.stringify({ valueInputOption: "RAW", data: missing.map(t => ({ range: `${t}!A1`, values: [TABS[t]] })) }) });
 }
 
 export async function readTab(sheetId, tab) {
@@ -222,4 +233,18 @@ export async function driveContracts() {
     supportsAllDrives: "true", includeItemsFromAllDrives: "true",
   });
   return (await api(`${DRV}/files?${p}`)).files || [];
+}
+
+// ---- Excel de la empresa "BODAS CONTRATADAS": solo lectura (scope drive.readonly)
+export async function findBodasFile() {
+  const p = new URLSearchParams({
+    q: `name = '${qEsc(CONFIG.BODAS_FILE_NAME)}' and mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false`,
+    fields: "files(id,name,webViewLink,modifiedTime)", pageSize: "5", supportsAllDrives: "true", includeItemsFromAllDrives: "true",
+  });
+  return ((await api(`${DRV}/files?${p}`)).files || [])[0] || null;
+}
+export async function readBodasGrid(id) {
+  const p = new URLSearchParams({ includeGridData: "true", fields: "sheets(properties(title),data(rowData(values(formattedValue,effectiveValue,effectiveFormat/backgroundColor))))" });
+  const r = await api(`${SHEETS}/${encodeURIComponent(id)}?${p}`);
+  return (r.sheets && r.sheets[0] && r.sheets[0].data && r.sheets[0].data[0] && r.sheets[0].data[0].rowData) || [];
 }
