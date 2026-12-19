@@ -106,6 +106,7 @@ async function api(url, opts = {}) {
     if (r.status === 401) { localStorage.removeItem(K_TOKEN); throw new AuthError("expired"); }
   }
   if (r.status === 204) return null;
+  if (opts.raw) { if (!r.ok) throw new Error("Error " + r.status); return r.text(); }
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error((data.error && data.error.message) || "Error " + r.status);
   return data;
@@ -277,4 +278,23 @@ export async function driveContractsSigned() {
   const out = [];
   await Promise.all([walkFolder(root.id, "", 0, out), tpl ? walkFolder(tpl.id, "Plantillas", 1, out) : null]);
   return out;
+}
+
+// Fichas de las bodas (docs por año) e ideas de reels (un doc): se leen exportando a HTML, solo lectura
+const GDOC = "application/vnd.google-apps.document";
+export const exportHtml = id => api(`${DRV}/files/${encodeURIComponent(id)}/export?mimeType=text%2Fhtml`, { raw: true });
+async function kids(id) {
+  const p = new URLSearchParams({ q: `'${qEsc(id)}' in parents and trashed = false`, fields: "files(id,name,mimeType,modifiedTime,webViewLink)", pageSize: "500", supportsAllDrives: "true", includeItemsFromAllDrives: "true" });
+  return (await api(`${DRV}/files?${p}`)).files || [];
+}
+export async function driveFichas() {
+  const root = await findFolder(CONFIG.INFO_FOLDER); if (!root) return null;
+  const y0 = new Date().getFullYear();
+  const years = (await kids(root.id)).filter(k => k.mimeType === FOLDER && /^20\d\d$/.test(k.name) && +k.name >= y0);
+  return (await Promise.all(years.map(y => kids(y.id)))).flat().filter(k => k.mimeType === GDOC);
+}
+export async function ideasDoc() {
+  const p = new URLSearchParams({ q: `name = '${qEsc(CONFIG.IDEAS_DOC)}' and mimeType = '${GDOC}' and trashed = false`, fields: "files(id,name,modifiedTime,webViewLink)", pageSize: "3", supportsAllDrives: "true", includeItemsFromAllDrives: "true" });
+  const f = ((await api(`${DRV}/files?${p}`)).files || [])[0]; if (!f) return null;
+  return { file: f, html: await exportHtml(f.id) };
 }

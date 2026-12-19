@@ -2,6 +2,7 @@ import { CONFIG } from "./config.js";
 import * as G from "./google.js";
 import { initPull } from "./pull.js";
 import { parseGrid, keyOf, eur } from "./bodas.js";
+import { parseFicha, fichaFor, fichaHtml, fichaResumen, parseIdeasDoc, ideaId } from "./fichas.js";
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -105,13 +106,14 @@ function paintHoy(events, wed, recent) {
   const evDay = nextEv ? ymd(sod(evDates(nextEv).s)) : "9999-99-99";
   const hero = xNext && xNext.fecha < evDay
     ? { title: "Boda " + xNext.pareja, d: new Date(xNext.fecha + "T00:00:00"), attrs: `data-act="xbd" data-k="${esc(xNext.key)}"` }
-    : nextEv ? { title: nextEv.summary, d: evDates(nextEv).s, attrs: `data-act="ev" data-id="${esc(nextEv.id)}" data-cal="${esc(nextEv._cal)}"` } : null;
+    : nextEv ? { title: nextEv.summary, d: evDates(nextEv).s, attrs: `data-act="boda" data-id="${esc(nextEv.id)}" data-cal="${esc(nextEv._cal)}"` } : null;
   let h = `<div class="avs"><img src="icons/avatar-emilio.svg" alt=""><img src="icons/avatar-marina.svg" alt=""></div><h1>${["Buenas noches","Buenos días","Buenas tardes","Buenas tardes"][Math.floor(new Date().getHours()/6)]}<br><em>${esc(fmtDay(today))}</em></h1>`;
   if (hero) {
     const n = Math.round((sod(hero.d) - today) / 864e5);
     h += `<div class="card hero" ${hero.attrs}><div class="muted">Próxima boda</div>
       <div class="row"><div class="big" data-count="${n}">${n}</div><div class="grow"><div style="font-family:var(--serif);font-size:19px">${esc(hero.title)}</div>
-      <div class="muted">${n === 0 ? "¡Es hoy!" : n === 1 ? "día" : "días"} · ${esc(fmtDay(hero.d))}</div></div></div></div>`;
+      <div class="muted">${n === 0 ? "¡Es hoy!" : n === 1 ? "día" : "días"} · ${esc(fmtDay(hero.d))}</div>
+      ${(r => r ? `<div class="muted" style="margin-top:4px">${esc(r)}</div>` : "")(fichaResumen(fichaDe(ymd(hero.d), hero.title)))}</div></div></div>`;
   }
   h += sideCards();
   h += `<div class="tiles">${[["contratos","Contratos",'<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5M9 13h8M9 17h6"/>'],["ideas","Ideas de reels",'<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.500c.700.700 1 1.500 1 2.500h6c0-1 .3-1.800 1-2.500A6 6 0 0 0 12 3z"/>'],["tareas","Tareas",'<path d="M5 12l4 4 10-10"/>'],["files","Archivos",ICON.folder]].map(([t,l,p]) => `<a class="tile" data-act="go" data-t="${t}"><svg viewBox="0 0 24 24">${p}</svg><span>${l}</span></a>`).join("")}</div>`;
@@ -156,7 +158,7 @@ async function viewBodas() {
   const evs = (await fetchEvents(addDays(today, -730), addDays(today, 500), S.keyword)).filter(e => classify(e) === "boda");
   cache("bodas", evs);
   if (st.tab === "bodas") paintBodas(evs);
-  loadBodasX().then(() => { if (st.tab === "bodas") paintBodas(st.lastBodas || evs); }).catch(() => {});
+  Promise.all([loadBodasX(), loadFichas()]).then(() => { if (st.tab === "bodas") paintBodas(st.lastBodas || evs); }).catch(() => {});
 }
 const excelBodas = () => (((st.bx && st.bx.items) || (cache("bodasx") || {}).items) || []).filter(x => x.tipo === "Boda");
 function paintBodas(evs) {
@@ -169,7 +171,7 @@ function paintBodas(evs) {
   ].sort((p, q) => (p.d < q.d ? -1 : 1));
   const fut = rows.filter(r => r.end >= td), past = rows.filter(r => r.end < td).reverse();
   const card = r => { const dd = new Date(r.d + "T00:00:00"), n = Math.round((dd - today) / 864e5);
-    return `<div class="ev" ${r.attrs}><div class="bar" style="background:${S.colors.boda}"></div><div class="grow"><div class="t">${esc(r.title)}</div><div class="s">${esc(fmtDay(dd))}${r.sub ? " · " + esc(r.sub) : ""}</div></div>${n >= 0 ? `<span class="muted">${n} d</span>` : ""}</div>`; };
+    return `<div class="ev" ${r.attrs}><div class="bar" style="background:${S.colors.boda}"></div><div class="grow"><div class="t">${esc(r.title)}</div><div class="s">${esc(fmtDay(dd))}${(f => f ? " · " + esc(fichaResumen(f)) : r.sub ? " · " + esc(r.sub) : "")(fichaDe(r.d, r.title))}</div></div>${n >= 0 ? `<span class="muted">${n} d</span>` : ""}</div>`; };
   let h = `<h1>Bodas</h1>${seg("bodas")}<p class="muted">${fut.length} próximas · ${past.length} pasadas</p><h2>Próximas</h2><div class="card">${fut.length ? fut.map(card).join("") : `<div class="empty">No hay bodas futuras</div>`}</div>`;
   const byYear = {}; past.forEach(r => (byYear[r.d.slice(0, 4)] ||= []).push(r));
   Object.keys(byYear).sort((x, y) => y - x).forEach(y => h += `<h2>${y} <span class="muted">· ${byYear[y].length}</span></h2><div class="card">${byYear[y].map(card).join("")}</div>`);
@@ -248,14 +250,24 @@ const ESTADOS = ["idea", "grabando", "editado", "publicado"];
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
 const ideaRow = i => `<div class="ev" data-act="idea" data-id="${esc(i.id)}"><div class="grow"><div class="t">${esc(i.titulo)}</div><div class="s">${esc(i.etiqueta || "")}${i.autor ? " · " + esc(i.autor) : ""}</div></div><span class="pill" style="background:${{idea:"#9a8f86",grabando:"#c08a3e",editado:"#5f7a8a",publicado:"#7d8b73"}[i.estado] || "#9a8f86"}">${esc(i.estado)}</span></div>`;
 async function viewIdeas() {
-  st.ideas = cache("ideas") || st.ideas; paintIdeas();
+  st.ideas = cache("ideas") || st.ideas; st.docIdeas = st.docIdeas || cache("ideasdoc"); paintIdeas();
+  const doc = G.ideasDoc().then(d => { if (d) { st.docIdeas = { file: d.file, items: parseIdeasDoc(d.html) }; cache("ideasdoc", st.docIdeas); } }).catch(e => { if (e instanceof G.AuthError) throw e; });
   if (await ensureSheet() && st.tab === "ideas") { await loadSheetData(); paintIdeas(); }
+  await doc; if (st.tab === "ideas") paintIdeas();
+}
+// Ideas = las del documento «IDEAS CONTENIDO» (en vivo) con su estado guardado en la app + las apuntadas en la app
+function allIdeas() {
+  const saved = new Map(st.ideas.map(i => [i.id, i])), items = (st.docIdeas && st.docIdeas.items) || [], ids = new Set();
+  const fromDoc = items.map(titulo => { const id = ideaId(titulo); ids.add(id); const s = saved.get(id);
+    return s ? { ...s, titulo, doc: 1 } : { id, titulo, descripcion: "", estado: "idea", etiqueta: "Documento", autor: "", doc: 1, virtual: 1 }; });
+  return [...st.ideas.filter(i => !ids.has(i.id)).reverse(), ...fromDoc];
 }
 function paintIdeas() {
   const f = st.filter in { idea: 1, grabando: 1, editado: 1, publicado: 1 } ? st.filter : "todo";
-  const l = st.ideas.filter(i => f === "todo" || i.estado === f);
+  const l = allIdeas().filter(i => f === "todo" || i.estado === f), d = st.docIdeas && st.docIdeas.file;
   main().innerHTML = `<h1>Ideas de <em>reels</em></h1><div class="chips">${["todo", ...ESTADOS].map(k => `<button class="chip ${f === k ? "on" : ""}" data-act="ifilter" data-k="${k}">${k}</button>`).join("")}</div>
-    <div class="card">${l.map(ideaRow).join("") || '<div class="empty">Aún no hay ideas. Pulsa + para apuntar la primera.</div>'}</div><button class="btn fab" data-act="new-idea">+</button>`;
+    <div class="card">${l.map(ideaRow).join("") || '<div class="empty">Aún no hay ideas. Pulsa + para apuntar la primera.</div>'}</div>
+    ${d ? `<p class="muted note">Las ideas con la etiqueta «Documento» salen del documento «IDEAS CONTENIDO» y se actualizan solas cuando lo editáis en Drive. Toca una para cambiar su estado.</p><a class="btn ghost" style="display:block;text-align:center;text-decoration:none" href="${esc(d.webViewLink)}" target="_blank" rel="noopener">Abrir el documento</a>` : ""}<button class="btn fab" data-act="new-idea">+</button>`;
 }
 const taskRow = t => `<div class="ev" data-act="task" data-id="${esc(t.id)}"><div class="check ${t.hecha === "1" ? "on" : ""}" data-act="toggle" data-id="${esc(t.id)}"></div><div class="grow"><div class="t ${t.hecha === "1" ? "done" : ""}">${esc(t.titulo)}</div><div class="s">${esc(t.responsable || "Sin asignar")}${t.limite ? " · " + esc(t.limite.split("-").reverse().join("/")) : ""}</div></div></div>`;
 async function viewTareas() {
@@ -266,6 +278,22 @@ function paintTareas() {
   const open = st.tareas.filter(t => t.hecha !== "1").sort((a, b) => (a.limite || "9") < (b.limite || "9") ? -1 : 1), done = st.tareas.filter(t => t.hecha === "1");
   main().innerHTML = `<h1>Tareas</h1><div class="card">${open.map(taskRow).join("") || '<div class="empty">Todo al día ✓</div>'}</div>${done.length ? `<h2>Hechas</h2><div class="card">${done.slice(-10).map(taskRow).join("")}</div>` : ""}<button class="btn fab" data-act="new-task">+</button>`;
 }
+
+// ---- Fichas de cada boda (Drive: INFORMACIÓN DE LAS BODAS, solo lectura) ----
+async function loadFichas() {
+  if (!st.fichas) st.fichas = cache("fichas") || [];
+  try {
+    const docs = await G.driveFichas(); if (!docs) return;
+    const old = new Map(st.fichas.map(f => [f.id, f])), out = [];
+    for (let i = 0; i < docs.length; i += 5) await Promise.all(docs.slice(i, i + 5).map(async d => {
+      const o = old.get(d.id);
+      if (o && o.mt === d.modifiedTime) return out.push(o);
+      try { out.push({ ...parseFicha(await G.exportHtml(d.id), d), mt: d.modifiedTime }); } catch (e) { if (e instanceof G.AuthError) throw e; if (o) out.push(o); }
+    }));
+    st.fichas = out; cache("fichas", out);
+  } catch (e) { if (e instanceof G.AuthError) throw e; }
+}
+const fichaDe = (fecha, nombre) => fichaFor(st.fichas || cache("fichas"), fecha, nombre, ymd(new Date()));
 
 // ---- Bodas · Entregas · Cobros ----
 const seg = a => `<div class="seg">${[["bodas", "Bodas"], ["entregas", "Entregas"], ["cobros", "Cobros"]].map(([k, l]) => `<button class="${a === k ? "on" : ""}" data-act="go" data-t="${k}">${l}</button>`).join("")}</div>`;
@@ -336,7 +364,7 @@ function cobSheet(x) {
   const r = (l, v) => v ? `<div class="kv"><span>${l}</span><div>${esc(v)}</div></div>` : "";
   const el = sheet(`<h2 style="margin-top:0">${esc(x.pareja)}</h2><p class="muted">${esc(fmtShort(x.fecha))}${x.lugar ? " · " + esc(x.lugar) : ""}</p>
     <span class="pill" style="background:${col}">${lab}</span><div class="card" style="margin-top:12px">${r("Reserva", x.reserva)}${r("Pack", x.pack)}${r("A pagar", x.apagarTxt)}${r("Vídeo", x.videoTxt)}${r("Pre / postboda", x.extras)}</div>
-    <div class="btns"><button class="ghost btn" data-act="close">Cerrar</button>${st.bx.file && st.bx.file.webViewLink ? `<a class="btn" style="text-decoration:none;text-align:center" href="${esc(st.bx.file.webViewLink)}" target="_blank" rel="noopener">Abrir el Excel</a>` : ""}</div>`);
+    ${fichaHtml(fichaDe(x.fecha, x.pareja), esc)}<div class="btns"><button class="ghost btn" data-act="close">Cerrar</button>${st.bx.file && st.bx.file.webViewLink ? `<a class="btn" style="text-decoration:none;text-align:center" href="${esc(st.bx.file.webViewLink)}" target="_blank" rel="noopener">Abrir el Excel</a>` : ""}</div>`);
   return el;
 }
 
@@ -401,10 +429,11 @@ function sideCards() {
 }
 async function refreshSide() {
   if (st.sideAt && Date.now() - st.sideAt < 60000) return; st.sideAt = Date.now();
-  const sig = () => JSON.stringify([st.entregas, st.tareas, st.bx && st.bx.items && st.bx.items.map(x => x.paid)]);
+  const sig = () => JSON.stringify([st.entregas, st.tareas, st.bx && st.bx.items && st.bx.items.map(x => x.paid), (st.fichas || []).map(f => f.id + f.mt)]);
   const before = sig();
   try { if (!st.sheetId) st.sheetId = await G.findOrCreateSheet(); await loadSheetData(); } catch (e) { if (e instanceof G.AuthError) throw e; }
   try { await loadBodasX(); } catch (e) { if (e instanceof G.AuthError) throw e; }
+  await loadFichas();
   if (st.tab === "hoy" && st.lastHoy && sig() !== before) paintHoy(...st.lastHoy);
 }
 
@@ -503,8 +532,9 @@ document.addEventListener("click", async e => {
   if (act === "save-people") { try { await G.updateRow(st.sheetId, "Config", 2, { clave: "persona1", valor: $("#p1").value.trim() }); await G.updateRow(st.sheetId, "Config", 3, { clave: "persona2", valor: $("#p2").value.trim() }); st.people = [$("#p1").value.trim(), $("#p2").value.trim()].filter(Boolean); toast("Guardado"); } catch (er) { toast("Error: " + er.message); } return; }
   if (act === "new-idea") return simpleForm("Nueva idea", [{ k: "titulo", l: "Idea" }, { k: "descripcion", l: "Descripción / referencias", area: 1 }, { k: "etiqueta", l: "Etiqueta (boda real, educativo, tendencia…)" }, { k: "estado", l: "Estado", o: ESTADOS, v: "idea" }, { k: "autor", l: "Quién la apunta", o: people() }],
     async v => { const o = { id: uid(), ...v, fecha: ymd(new Date()) }; await G.appendRow(st.sheetId, "Ideas", o); st.ideas.push(o); localStorage.setItem("rv_c_ideas", JSON.stringify(st.ideas)); });
-  if (act === "idea") { const i = st.ideas.find(x => x.id === D.id); return simpleForm("Editar idea", [{ k: "titulo", l: "Idea", v: i.titulo }, { k: "descripcion", l: "Descripción / referencias", area: 1, v: i.descripcion }, { k: "etiqueta", l: "Etiqueta", v: i.etiqueta }, { k: "estado", l: "Estado", o: ESTADOS, v: i.estado }, { k: "autor", l: "Quién la apunta", o: people(), v: i.autor }],
-    async v => { Object.assign(i, v); await G.updateRow(st.sheetId, "Ideas", i._row, i); }, async () => { await G.clearRow(st.sheetId, "Ideas", i._row); await loadSheetData(); }); }
+  if (act === "idea") { const i = allIdeas().find(x => x.id === D.id); if (!i) return; return simpleForm("Editar idea", [{ k: "titulo", l: "Idea", v: i.titulo }, { k: "descripcion", l: "Descripción / referencias", area: 1, v: i.descripcion }, { k: "etiqueta", l: "Etiqueta", v: i.etiqueta }, { k: "estado", l: "Estado", o: ESTADOS, v: i.estado }, { k: "autor", l: "Quién la apunta", o: people(), v: i.autor }],
+    async v => { if (i.doc) v.titulo = i.titulo; if (i.virtual) { await G.appendRow(st.sheetId, "Ideas", { id: i.id, ...v, fecha: ymd(new Date()) }); await loadSheetData(); } else { Object.assign(i, v); await G.updateRow(st.sheetId, "Ideas", i._row, i); } },
+    i.virtual ? undefined : async () => { await G.clearRow(st.sheetId, "Ideas", i._row); await loadSheetData(); }); }
   if (act === "new-task") return simpleForm("Nueva tarea", [{ k: "titulo", l: "Tarea" }, { k: "responsable", l: "Responsable", o: people() }, { k: "limite", l: "Fecha límite", t: "date" }],
     async v => { const o = { id: uid(), ...v, hecha: "", creada: ymd(new Date()) }; await G.appendRow(st.sheetId, "Tareas", o); await loadSheetData(); });
   if (act === "toggle") { e.stopPropagation(); const t = st.tareas.find(x => x.id === D.id); t.hecha = t.hecha === "1" ? "" : "1"; render(); try { await G.updateRow(st.sheetId, "Tareas", t._row, t); localStorage.setItem("rv_c_tareas", JSON.stringify(st.tareas)); } catch (er) { toast("Error: " + er.message); } return; }
@@ -526,6 +556,7 @@ function bodaSheet(ev) {
   const { s } = evDates(ev); const names = (ev.summary || "").replace(new RegExp(S.keyword, "ig"), "").replace(/[-–:]/g, " ").trim();
   const el = sheet(`<h2 style="margin-top:0">${esc(ev.summary)}</h2><p class="muted">${esc(fmtDay(s))}${ev.location ? " · " + esc(ev.location) : ""}</p>
     ${ev.description ? `<div class="card" style="white-space:pre-wrap">${esc(ev.description)}</div>` : ""}
+    ${fichaHtml(fichaDe(ymd(sod(s)), ev.summary), esc)}
     <h2>Documentos de esta pareja</h2><div id="bd" class="card"><div class="empty spin">Buscando en el Drive…</div></div>
     <div class="btns"><button class="ghost btn" data-act="close">Cerrar</button><button class="btn" id="b-ed">Editar evento</button></div>`);
   $("#b-ed", el).onclick = () => { el.remove(); evForm(ev); };

@@ -10,6 +10,8 @@ export const CONFIG = {
   BODAS_FILE_NAME: "BODAS CONTRATADAS",
   CONTRACTS_FOLDER: "CONTRATOS FIRMADOS",
   TEMPLATES_FOLDER: "12.CONTRATOS",
+  INFO_FOLDER: "INFORMACIÓN DE LAS BODAS",
+  IDEAS_DOC: "IDEAS CONTENIDO",
   EXTRA_CALENDARS: ["recuerdovisual31@gmail.com"], // calendarios compartidos que la app añade sola
   AUTH_URL: "https://rv-auth.recuerdovisualbodas.workers.dev",
   TIMEZONE: "Europe/Madrid",

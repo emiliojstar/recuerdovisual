@@ -74,7 +74,17 @@ def handle(route, request):
             if r-2 < len(rows): rows[r-2] = v
             state["patched"] += 1; return j({})
         return j({})
+    if "/export" in u:
+        fid = u.split("/files/")[1].split("/")[0]
+        dd = (datetime.now() + timedelta(days=5)).strftime("%d-%m-%Y")
+        body = IDEAS_HTML if fid == "ID1" else FICHA_HTML.replace("@@", dd)
+        return route.fulfill(status=200, headers={"access-control-allow-origin":"*","content-type":"text/html"}, body=body)
     if "/drive/v3/files" in u:
+        if "IDEAS+CONTENIDO" in u: return j({"files":[{"id":"ID1","name":"IDEAS CONTENIDO","webViewLink":"https://docs.google.com/document/d/ID1/edit"}]})
+        if "INFORMACI" in u and "in+parents" not in u: return j({"files":[{"id":"RI","name":"INFORMACIÓN DE LAS BODAS"}]})
+        if "%27RI%27+in+parents" in u: return j({"files":[{"id":"IY25","name":"2025","mimeType":"application/vnd.google-apps.folder"},{"id":"IY26","name":"2026","mimeType":"application/vnd.google-apps.folder"},{"id":"IY27","name":"2027","mimeType":"application/vnd.google-apps.folder"}]})
+        if "%27IY26%27+in+parents" in u: return j({"files":[{"id":"F1","name":"PAREJA SIETE Y OCHO","mimeType":"application/vnd.google-apps.document","modifiedTime":"2026-10-01T10:00:00Z","webViewLink":"https://docs.google.com/document/d/F1/edit"}]})
+        if "%27IY27%27+in+parents" in u or "%27IY25%27+in+parents" in u: return j({"files":[]})
         if "CONTRATOS+FIRMADOS" in u: return j({"files":[{"id":"RF","name":"CONTRATOS FIRMADOS"}]})
         if "12.CONTRATOS" in u and "in+parents" not in u: return j({"files":[]})
         if "%27RF%27+in+parents" in u: return j({"files":[{"id":"YF1","name":"2025","mimeType":"application/vnd.google-apps.folder"},{"id":"YF2","name":"2026","mimeType":"application/vnd.google-apps.folder"}]})
@@ -87,6 +97,9 @@ def handle(route, request):
         return j({"files":FILES})
     return j({})
 
+FICHA_HTML = """<html><body><p><span>PAREJA SIETE Y OCHO &nbsp;@@</span></p><table><tr><td><p>Contacto de la novia</p></td><td><p>600111222</p></td></tr><tr><td><p>Casa del novio</p></td><td><p>Calle Falsa 1, Ciudad</p></td></tr><tr><td><p>Ceremonia y celebraci&oacute;n</p></td><td><p>FINCA DE PRUEBA, ALMERIA</p></td></tr></table>
+<p>12:30 empieza ceremonia</p><p></p><p>09:00 empezar novio</p><p>11:00 empezar novia</p></body></html>"""
+IDEAS_HTML = """<html><body><ol><li><span>Recap del a&ntilde;o</span></li><li><span>Un draw my life </span><span>de nuestra historia</span></li><li><span>Reel de prueba tres</span></li></ol></body></html>"""
 PG=[None]
 def until(f, t=8):
     e=time.time()+t
@@ -134,6 +147,12 @@ def run():
             pg.click("[data-act=new-idea]"); pg.fill("#x-titulo","Reel making of"); pg.click("#x-save"); until(lambda: len(state["sheet"]["Ideas"])>=1)
             check(len(state["sheet"]["Ideas"]) == 1 and state["sheet"]["Ideas"][0][1] == "Reel making of", "Ideas se guardan en la hoja")
             pg.wait_for_timeout(1500); check("Reel making of" in pg.inner_text("#main"), "Idea aparece en la lista")
+            until(lambda: "draw my life de nuestra historia" in pg.inner_text("#main"))
+            im = pg.inner_text("#main"); check("Recap del año" in im and "Reel de prueba tres" in im and "draw my life de nuestra historia" in im, "Ideas: salen las del documento IDEAS CONTENIDO")
+            pg.click("text=draw my life"); pg.select_option("#x-estado", "grabando"); pg.click("#x-save")
+            until(lambda: any(r[0].startswith("d_") for r in state["sheet"]["Ideas"]))
+            check(any(r[0].startswith("d_") and r[3] == "grabando" for r in state["sheet"]["Ideas"]), "Cambiar el estado de una idea del documento lo guarda en la app")
+            pg.wait_for_timeout(1200); check(sum("draw my life" in x for x in [pg.inner_text("#main")]) == 1 and pg.locator(".ev", has_text="draw my life").inner_text().count("grabando") == 1, "La idea del documento no se duplica y muestra su estado")
             pg.click("#tabs button[data-k=mas]"); pg.click("text=Tareas"); pg.wait_for_selector("[data-act=new-task]")
             pg.click("[data-act=new-task]"); pg.fill("#x-titulo","Llamar a Clara"); pg.click("#x-save"); until(lambda: len(state["sheet"]["Tareas"])>=1)
             check(len(state["sheet"]["Tareas"]) == 1, "Tarea guardada en la hoja")
@@ -147,6 +166,12 @@ def run():
             ht = pg.inner_text("#main"); check("Entregas pendientes" in ht and "Cobros" in ht, "Hoy muestra tarjetas de Entregas y Cobros")
             check("Pareja Tres" not in ht, "Hoy no vuelca nombres de clientes en las tarjetas")
             check("Siete y Ocho" in pg.inner_text(".hero"), "Hoy: la boda más cercana puede venir del Excel aunque no esté en el calendario")
+            pg.wait_for_function("document.querySelector('.hero').innerText.includes('12:30')", timeout=8000)
+            check("12:30" in pg.inner_text(".hero") and "FINCA DE PRUEBA" in pg.inner_text(".hero"), "Hoy: la próxima boda muestra hora y lugar de su ficha")
+            pg.click(".hero"); pg.wait_for_selector(".sheet"); sh = pg.inner_text(".sheet")
+            check("FINCA DE PRUEBA" in sh and "600111222" in sh and sh.index("09:00") < sh.index("11:00") < sh.index("12:30"), "La ficha de la boda sale completa y con el horario ordenado")
+            check(pg.locator(".sheet a[href^='tel:']").count() >= 1, "Los teléfonos de la ficha son enlaces para llamar")
+            pg.click(".sheet [data-act=close]")
             check("recuerdovisual31@gmail.com" in state["cal_added"], "La app añade sola el calendario compartido de la empresa")
             # Bodas: mezcla calendario y Excel
             pg.click("#tabs button[data-k=bodas]"); pg.wait_for_selector("[data-act=boda]"); pg.wait_for_function("document.querySelector('#main').innerText.includes('Cinco y Seis')", timeout=8000)
