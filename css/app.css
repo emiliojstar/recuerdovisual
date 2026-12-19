@@ -177,3 +177,7 @@ header.top .srch svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke
 .mrow .dot{width:10px;height:10px;border-radius:50%;flex:none}.mrow b{font-family:var(--serif);font-size:22px;min-width:28px;text-align:right}
 .mbar{height:6px;background:#f1e9e1;border-radius:3px;margin-top:5px;overflow:hidden}.mbar i{display:block;height:100%;border-radius:3px;transform-origin:left;animation:grow .8s both}
 @keyframes grow{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+
+/* iPhone (icono de inicio): banda sólida bajo la barra de estado para que el contenido no se vea difuminado detrás */
+body::before{content:"";position:fixed;top:0;left:0;right:0;height:env(safe-area-inset-top);background:var(--bg);z-index:30;pointer-events:none}
+html{overscroll-behavior-y:none}
