@@ -214,6 +214,10 @@ def run():
             pg.wait_for_selector(".ent-ok, [data-act=ent-next]"); pg.screenshot(path="/tmp/rv_entregas.png")
             pg.click("[data-act=ent-next] >> nth=0"); until(lambda: state["sheet"]["Entregas"][0][4] == "editar")
             check(state["sheet"]["Entregas"][0][4] == "editar", "Entregas: avanzar fotos a «Por editar»")
+            pg.click("[data-act=ent-next][data-a=fotos]"); until(lambda: state["sheet"]["Entregas"][0][4] == "revisar")
+            pg.click("[data-act=ent-next][data-a=fotos]"); pg.wait_for_timeout(150)
+            check(pg.locator("body > canvas").count() == 1 and state["sheet"]["Entregas"][0][4] == "entregado", "Confeti al pasar una entrega a «Entregado»")
+            pg.wait_for_timeout(2200); check(pg.locator("body > canvas").count() == 0, "El confeti se quita solo")
             # deslizar hacia abajo para actualizar
             pg.click("#tabs button[data-k=hoy]"); pg.wait_for_timeout(500); pg.evaluate("window.scrollTo(0,0); window.__mark=1")
             pg.evaluate("""()=>{const mk=(t,y)=>{const tc=new Touch({identifier:1,target:document.body,clientX:100,clientY:y});return new TouchEvent(t,{touches:t==='touchend'?[]:[tc],changedTouches:[tc],bubbles:true})};

@@ -361,6 +361,19 @@ function mapaSheet(p, m) {
     <div class="btns"><button class="ghost btn" data-act="close">Cerrar</button></div>`);
 }
 
+// Confeti (con los colores de la marca) cuando una entrega pasa a «Entregado»
+function confeti() {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const c = document.createElement("canvas"); c.style.cssText = "position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:99";
+  const W = c.width = innerWidth * 2, H = c.height = innerHeight * 2; document.body.appendChild(c); const g = c.getContext("2d");
+  const cols = ["#F59078", "#d9694f", "#7d8b73", "#c08a3e", "#5f7a8a", "#ffffff"];
+  const ps = Array.from({ length: 90 }, () => ({ x: W / 2 + (Math.random() - .5) * W * .3, y: H * .55, vx: (Math.random() - .5) * 26, vy: -14 - Math.random() * 20, s: 8 + Math.random() * 12, r: Math.random() * 6, vr: (Math.random() - .5) * .4, c: cols[Math.floor(Math.random() * cols.length)] }));
+  const t0 = performance.now();
+  (function f(t) { const k = (t - t0) / 1900; g.clearRect(0, 0, W, H);
+    ps.forEach(p => { p.vy += .7; p.x += p.vx; p.y += p.vy; p.vx *= .99; p.r += p.vr; g.save(); g.globalAlpha = Math.max(0, 1 - k * k); g.translate(p.x, p.y); g.rotate(p.r); g.fillStyle = p.c; g.fillRect(-p.s / 2, -p.s / 4, p.s, p.s / 2); g.restore(); });
+    if (k < 1) requestAnimationFrame(f); else c.remove(); })(t0);
+}
+
 // ---- Buscador general ----
 const nq = s => (s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 const hit = (q, ...fields) => { const h = nq(fields.join(" ")); return q.split(/\s+/).filter(Boolean).every(w => h.includes(w)); };
@@ -608,7 +621,7 @@ document.addEventListener("click", async e => {
   if (act === "ent") { const x = st.entregas.find(v => v.id === D.id); if (x) entForm(x); return; }
   if (act === "ent-add") { const x = ((st.bx && st.bx.items) || []).find(v => v.key === D.k); if (!x) return;
     const sh = a.closest(".sheet"); try { await addEntry({ clave: x.key, pareja: x.pareja, fecha: x.fecha, video: x.video === "no" ? "no" : "editar" }); if (sh) sh.remove(); toast("Añadida a entregas"); render(); } catch (er) { toast("Error: " + er.message); } return; }
-  if (act === "ent-next") { e.stopPropagation(); const x = st.entregas.find(v => v.id === D.id); if (!x) return; const nx = nextStage(D.a, x[D.a]); if (!nx) return; x[D.a] = nx[0]; render();
+  if (act === "ent-next") { e.stopPropagation(); const x = st.entregas.find(v => v.id === D.id); if (!x) return; const nx = nextStage(D.a, x[D.a]); if (!nx) return; x[D.a] = nx[0]; render(); if (nx[0] === "entregado") confeti();
     try { await G.updateRow(st.sheetId, "Entregas", x._row, x); cache("entregas", st.entregas); } catch (er) { toast("Error: " + er.message); } return; }
   if (act === "day") { st.sel = new Date(D.d + "T00:00:00"); return viewCal(); }
   if (act === "prev" || act === "next") { st.month = new Date(st.month.getFullYear(), st.month.getMonth() + (act === "next" ? 1 : -1), 1); st.sel = st.month; return viewCal(); }
