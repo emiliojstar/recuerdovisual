@@ -8,6 +8,9 @@ export const CONFIG = {
     "https://www.googleapis.com/auth/drive.file",
   ],
   BODAS_FILE_NAME: "BODAS CONTRATADAS",
+  CONTRACTS_FOLDER: "CONTRATOS FIRMADOS",
+  TEMPLATES_FOLDER: "12.CONTRATOS",
+  EXTRA_CALENDARS: ["recuerdovisual31@gmail.com"], // calendarios compartidos que la app añade sola
   AUTH_URL: "https://rv-auth.recuerdovisualbodas.workers.dev",
   TIMEZONE: "Europe/Madrid",
   WEDDING_KEYWORD: "boda",

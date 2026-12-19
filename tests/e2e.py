@@ -17,7 +17,7 @@ FILES = [
  {"id":"f3","name":"CREATIVO 1-POST.jpg","mimeType":"image/jpeg","modifiedTime":"2026-11-03T12:31:35Z","webViewLink":"https://drive.google.com/file/d/2"},
 ]
 CONTRACTS = [dict(FILES[1]), {"id":"c2","name":"Contrato Lucía y Daniel Firmado.pdf","mimeType":"application/pdf","createdTime":"2025-09-20T11:09:57Z","modifiedTime":"2025-09-20T11:09:57Z","webViewLink":"https://drive.google.com/file/d/3"}]
-state = {"created": [], "sheet": {"Ideas": [], "Tareas": [], "Config": [["persona1","Marina"],["persona2",""]], "Entregas": []}, "patched": 0}
+state = {"created": [], "sheet": {"Ideas": [], "Tareas": [], "Config": [["persona1","Marina"],["persona2",""]], "Entregas": []}, "patched": 0, "cal_added": []}
 # Excel inventado "BODAS CONTRATADAS": años de sección correctos, año de la celda de fecha deliberadamente mal
 def _cell(t, green=False, white=False, serial=None):
     c = {"formattedValue": t, "effectiveValue": {"stringValue": t}}
@@ -31,9 +31,10 @@ def _row(day, name, reserva, pack, apagar, lugar, video, green, white=False):
     vals = [{}, _cell(str(day.day), serial=serial), _cell(name), _cell(reserva), _cell(pack), _cell(apagar, green=green, white=white), _cell(lugar), _cell(video), _cell("")]
     return {"values": vals}
 def build_grid():
-    d_ok = now - timedelta(days=10); d_late = now - timedelta(days=30); d_fut = now + timedelta(days=40)
+    d_ok = now - timedelta(days=10); d_late = now - timedelta(days=30); d_fut = now + timedelta(days=40); d_soon = now + timedelta(days=5)
     items = sorted([(d_ok, "Boda Pareja Uno y Dos", "Reserva de 400€", "1600€ pack oro", "A pagar 1200€", "Almería", "sí vídeo", True),
                     (d_late, "Boda Pareja Tres y Cuatro", "Reserva de 300€", "1500€ pack oro", "A pagar 1200€", "Granada", "no hay vídeo", False),
+                    (d_soon, "Boda Pareja Siete y Ocho", "Reserva de 400€", "1600€ pack oro", "A pagar 1200€", "Almería", "sí vídeo", False),
                     (d_fut, "Boda Pareja Cinco y Seis", "Reserva de 500€", "2500€ pack oro", "A pagar 2000€", "Murcia", "sí vídeo", False)], key=lambda x: x[0])
     rows = []; y = None
     for d, *rest in items:
@@ -48,6 +49,7 @@ def handle(route, request):
     u = request.url; m = request.method
     def j(o, code=200): route.fulfill(status=code, content_type="application/json", body=json.dumps(o), headers={"access-control-allow-origin":"*","access-control-allow-headers":"*","access-control-allow-methods":"*"})
     if m == "OPTIONS": return j({})
+    if "calendarList" in u and m == "POST": state["cal_added"].append(json.loads(request.post_data)["id"]); return j({})
     if "calendarList" in u: return j({"items":[{"id":"primary","summary":"Recuerdo Visual","backgroundColor":"#b5655a","accessRole":"owner","primary":True}]})
     if "/events" in u and m == "GET":
         q = re.search(r"[?&]q=([^&]*)", u)
@@ -73,6 +75,11 @@ def handle(route, request):
             state["patched"] += 1; return j({})
         return j({})
     if "/drive/v3/files" in u:
+        if "CONTRATOS+FIRMADOS" in u: return j({"files":[{"id":"RF","name":"CONTRATOS FIRMADOS"}]})
+        if "12.CONTRATOS" in u and "in+parents" not in u: return j({"files":[]})
+        if "%27RF%27+in+parents" in u: return j({"files":[{"id":"YF1","name":"2025","mimeType":"application/vnd.google-apps.folder"},{"id":"YF2","name":"2026","mimeType":"application/vnd.google-apps.folder"}]})
+        if "%27YF1%27+in+parents" in u: return j({"files":[{"id":"p1","name":"ANA Y PABLO.pdf","mimeType":"application/pdf","modifiedTime":"2025-05-01T10:00:00Z","webViewLink":"https://drive.google.com/file/d/p1"}]})
+        if "%27YF2%27+in+parents" in u: return j({"files":[{"id":"p2","name":"LUCIA Y DANIEL.pdf","mimeType":"application/pdf","modifiedTime":"2026-05-01T10:00:00Z","webViewLink":"https://drive.google.com/file/d/p2"},{"id":"p3","name":"MARIA Y FRAN 30-05-2026.pdf","mimeType":"application/pdf","modifiedTime":"2026-04-01T10:00:00Z","webViewLink":"https://drive.google.com/file/d/p3"}]})
         if "BODAS" in u: return j({"files":[{"id":"BX1","name":"BODAS CONTRATADAS","webViewLink":"https://docs.google.com/spreadsheets/d/BX1/edit"}]})
         if "spreadsheet" in u and "name+%3D" in u or "application%2Fvnd.google-apps.spreadsheet" in u: return j({"files":[]}) if not state.get("sheetmade") else j({"files":[{"id":"SH1"}]})
         if "viewedByMeTime" in u: return j({"files":FILES[1:]})
@@ -103,7 +110,7 @@ def run():
             pg.goto("http://localhost:8123/"); pg.wait_for_selector(".ev", timeout=20000); pg.wait_for_timeout(1500)
             t = pg.inner_text("#main")
             check("Reunión con Laura" in t and "Peluquero" in t, "Hoy muestra eventos de hoy")
-            check("Próxima boda" in t and "Marta y Juan" in t, "Hoy muestra la próxima boda con cuenta atrás")
+            check("Próxima boda" in t and ("Marta y Juan" in t or "Siete y Ocho" in t), "Hoy muestra la próxima boda con cuenta atrás")
             pg.screenshot(path="/tmp/rv_hoy.png")
             pg.click("#tabs button[data-k=cal]"); pg.wait_for_selector(".month .d")
             check(pg.locator(".month .d .dots i").count() > 0, "Calendario pinta puntos de colores")
@@ -120,6 +127,7 @@ def run():
             pg.click("text=02.CREATIVOS BODAS RV"); pg.wait_for_selector("[data-act=fav]"); pg.click("[data-act=fav]"); check("Fijada" in pg.inner_text("#main"), "Fijar carpeta")
             pg.click("#tabs button[data-k=mas]"); pg.click("text=Contratos"); pg.wait_for_selector(".cgroup")
             tt = pg.inner_text("#main"); check("2026" in tt and "2025" in tt, "Contratos agrupados por año")
+            check("LUCIA Y DANIEL" in tt and "ANA Y PABLO" in tt and "MARIA Y FRAN" in tt, "Contratos lista todos los PDF de la carpeta aunque no pongan «contrato»")
             pg.screenshot(path="/tmp/rv_contratos.png")
             state["sheetmade"] = True
             pg.click("#tabs button[data-k=mas]"); pg.click("text=Ideas de reels"); pg.wait_for_selector("[data-act=new-idea]")
@@ -138,10 +146,16 @@ def run():
             pg.click("#tabs button[data-k=hoy]"); pg.wait_for_selector(".stat"); pg.wait_for_timeout(1500)
             ht = pg.inner_text("#main"); check("Entregas pendientes" in ht and "Cobros" in ht, "Hoy muestra tarjetas de Entregas y Cobros")
             check("Pareja Tres" not in ht, "Hoy no vuelca nombres de clientes en las tarjetas")
+            check("Siete y Ocho" in pg.inner_text(".hero"), "Hoy: la boda más cercana puede venir del Excel aunque no esté en el calendario")
+            check("recuerdovisual31@gmail.com" in state["cal_added"], "La app añade sola el calendario compartido de la empresa")
+            # Bodas: mezcla calendario y Excel
+            pg.click("#tabs button[data-k=bodas]"); pg.wait_for_selector("[data-act=boda]"); pg.wait_for_function("document.querySelector('#main').innerText.includes('Cinco y Seis')", timeout=8000)
+            bt = pg.inner_text("#main"); check("Marta y Juan" in bt and "Pareja Siete y Ocho" in bt and "Pareja Cinco y Seis" in bt, "Bodas une las del calendario con las del Excel")
             # Cobros desde el Excel
             pg.click("#tabs button[data-k=bodas]"); pg.wait_for_selector(".seg"); pg.click(".seg button:has-text('Cobros')"); pg.wait_for_selector(".cob")
             ct = pg.inner_text("#main")
             check("Pareja Cinco y Seis" in ct and "Pareja Tres y Cuatro" in ct and "Pareja Uno y Dos" not in ct, "Cobros pendientes: solo las no verdes")
+            check("Ingresado en" in ct and "que ya están ingresadas" in ct, "Cobros no cuenta las reservas como pendientes")
             check("1.200 €" in ct and "Sin cobrar" in ct, "Cobros marca la boda hecha sin cobrar con su importe")
             check("Nota sin fecha" not in ct, "Cobros ignora filas sin fecha")
             pg.screenshot(path="/tmp/rv_cobros.png")

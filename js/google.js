@@ -226,7 +226,7 @@ export const driveRecent = async () => {
   });
   return (await api(`${DRV}/files?${p}`)).files || [];
 };
-export async function driveContracts() {
+export async function driveContratos() {
   const p = new URLSearchParams({
     fields: "files(id,name,mimeType,createdTime,modifiedTime,webViewLink,parents)", pageSize: "200", orderBy: "createdTime desc",
     q: "name contains 'contrato' and trashed = false and mimeType != 'application/vnd.google-apps.folder'",
@@ -247,4 +247,34 @@ export async function readBodasGrid(id) {
   const p = new URLSearchParams({ includeGridData: "true", fields: "sheets(properties(title),data(rowData(values(formattedValue,effectiveValue,effectiveFormat/backgroundColor))))" });
   const r = await api(`${SHEETS}/${encodeURIComponent(id)}?${p}`);
   return (r.sheets && r.sheets[0] && r.sheets[0].data && r.sheets[0].data[0] && r.sheets[0].data[0].rowData) || [];
+}
+
+// Añade a la lista los calendarios compartidos de la empresa si todavía no están
+export async function addSharedCalendars(list) {
+  const have = new Set(list.map(c => c.id)); let added = false;
+  for (const id of CONFIG.EXTRA_CALENDARS || []) {
+    if (have.has(id)) continue;
+    try { await api(`${CAL}/users/me/calendarList`, { method: "POST", body: JSON.stringify({ id }) }); added = true; }
+    catch (e) { if (e instanceof AuthError) throw e; }
+  }
+  return added;
+}
+
+// Contratos firmados: todos los archivos de la carpeta, agrupados por su subcarpeta (el año)
+const FOLDER = "application/vnd.google-apps.folder";
+async function findFolder(name) {
+  const p = new URLSearchParams({ q: `name = '${qEsc(name)}' and mimeType = '${FOLDER}' and trashed = false`, fields: "files(id,name)", pageSize: "5", supportsAllDrives: "true", includeItemsFromAllDrives: "true" });
+  return ((await api(`${DRV}/files?${p}`)).files || [])[0] || null;
+}
+async function walkFolder(id, group, depth, out) {
+  const p = new URLSearchParams({ q: `'${qEsc(id)}' in parents and trashed = false`, fields: "files(id,name,mimeType,createdTime,modifiedTime,webViewLink)", pageSize: "500", supportsAllDrives: "true", includeItemsFromAllDrives: "true" });
+  const kids = (await api(`${DRV}/files?${p}`)).files || [];
+  await Promise.all(kids.map(k => k.mimeType === FOLDER ? (depth < 3 ? walkFolder(k.id, depth === 0 ? k.name : group, depth + 1, out) : null) : out.push({ ...k, _group: group || "Sin año" })));
+}
+export async function driveContractsSigned() {
+  const [root, tpl] = await Promise.all([findFolder(CONFIG.CONTRACTS_FOLDER), findFolder(CONFIG.TEMPLATES_FOLDER).catch(() => null)]);
+  if (!root) return null;
+  const out = [];
+  await Promise.all([walkFolder(root.id, "", 0, out), tpl ? walkFolder(tpl.id, "Plantillas", 1, out) : null]);
+  return out;
 }

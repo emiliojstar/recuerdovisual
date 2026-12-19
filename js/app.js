@@ -101,13 +101,17 @@ function paintHoy(events, wed, recent) {
   const today = sod(new Date());
   const days = [0, 1, 2, 3, 4, 5, 6, 7].map(i => addDays(today, i));
   const hoyEv = events.filter(e => evOnDay(e, today));
-  const next = wed.find(e => evDates(e).s >= today);
+  const nextEv = wed.find(e => evDates(e).s >= today), xNext = excelBodas().find(x => x.fecha >= ymd(today));
+  const evDay = nextEv ? ymd(sod(evDates(nextEv).s)) : "9999-99-99";
+  const hero = xNext && xNext.fecha < evDay
+    ? { title: "Boda " + xNext.pareja, d: new Date(xNext.fecha + "T00:00:00"), attrs: `data-act="xbd" data-k="${esc(xNext.key)}"` }
+    : nextEv ? { title: nextEv.summary, d: evDates(nextEv).s, attrs: `data-act="ev" data-id="${esc(nextEv.id)}" data-cal="${esc(nextEv._cal)}"` } : null;
   let h = `<div class="avs"><img src="icons/avatar-emilio.svg" alt=""><img src="icons/avatar-marina.svg" alt=""></div><h1>${["Buenas noches","Buenos días","Buenas tardes","Buenas tardes"][Math.floor(new Date().getHours()/6)]}<br><em>${esc(fmtDay(today))}</em></h1>`;
-  if (next) {
-    const n = Math.round((sod(evDates(next).s) - today) / 864e5);
-    h += `<div class="card hero" data-act="ev" data-id="${esc(next.id)}" data-cal="${esc(next._cal)}"><div class="muted">Próxima boda</div>
-      <div class="row"><div class="big" data-count="${n}">${n}</div><div class="grow"><div style="font-family:var(--serif);font-size:19px">${esc(next.summary)}</div>
-      <div class="muted">${n === 0 ? "¡Es hoy!" : n === 1 ? "día" : "días"} · ${esc(fmtDay(evDates(next).s))}</div></div></div></div>`;
+  if (hero) {
+    const n = Math.round((sod(hero.d) - today) / 864e5);
+    h += `<div class="card hero" ${hero.attrs}><div class="muted">Próxima boda</div>
+      <div class="row"><div class="big" data-count="${n}">${n}</div><div class="grow"><div style="font-family:var(--serif);font-size:19px">${esc(hero.title)}</div>
+      <div class="muted">${n === 0 ? "¡Es hoy!" : n === 1 ? "día" : "días"} · ${esc(fmtDay(hero.d))}</div></div></div></div>`;
   }
   h += sideCards();
   h += `<div class="tiles">${[["contratos","Contratos",'<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5M9 13h8M9 17h6"/>'],["ideas","Ideas de reels",'<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.500c.700.700 1 1.500 1 2.500h6c0-1 .3-1.800 1-2.500A6 6 0 0 0 12 3z"/>'],["tareas","Tareas",'<path d="M5 12l4 4 10-10"/>'],["files","Archivos",ICON.folder]].map(([t,l,p]) => `<a class="tile" data-act="go" data-t="${t}"><svg viewBox="0 0 24 24">${p}</svg><span>${l}</span></a>`).join("")}</div>`;
@@ -152,16 +156,23 @@ async function viewBodas() {
   const evs = (await fetchEvents(addDays(today, -730), addDays(today, 500), S.keyword)).filter(e => classify(e) === "boda");
   cache("bodas", evs);
   if (st.tab === "bodas") paintBodas(evs);
+  loadBodasX().then(() => { if (st.tab === "bodas") paintBodas(st.lastBodas || evs); }).catch(() => {});
 }
+const excelBodas = () => (((st.bx && st.bx.items) || (cache("bodasx") || {}).items) || []).filter(x => x.tipo === "Boda");
 function paintBodas(evs) {
-  remember(evs);
-  const today = sod(new Date());
-  const fut = evs.filter(e => evDates(e).e >= today), past = evs.filter(e => evDates(e).e < today).reverse();
-  const card = e => { const s = evDates(e).s, n = Math.round((sod(s) - today) / 864e5);
-    return `<div class="ev" data-act="boda" data-id="${esc(e.id)}" data-cal="${esc(e._cal)}"><div class="bar" style="background:${S.colors.boda}"></div><div class="grow"><div class="t">${esc(e.summary)}</div><div class="s">${esc(fmtDay(s))}${e.location ? " · " + esc(e.location) : ""}</div></div>${n >= 0 ? `<span class="muted">${n} d</span>` : ""}</div>`; };
-  let h = `<h1>Bodas</h1>${seg("bodas")}<p class="muted">${fut.length} próximas · ${past.length} pasadas</p><h2>Próximas</h2><div class="card">${fut.length ? fut.map(card).join("") : `<div class="empty">No hay bodas futuras con “${esc(S.keyword)}” en el título</div>`}</div>`;
-  const byYear = {}; past.forEach(e => (byYear[evDates(e).s.getFullYear()] ||= []).push(e));
-  Object.keys(byYear).sort((a, b) => b - a).forEach(y => h += `<h2>${y} <span class="muted">· ${byYear[y].length}</span></h2><div class="card">${byYear[y].map(card).join("")}</div>`);
+  st.lastBodas = evs; remember(evs);
+  const today = sod(new Date()), td = ymd(today);
+  const calDays = new Set(evs.map(e => ymd(sod(evDates(e).s))));
+  const rows = [
+    ...evs.map(e => ({ d: ymd(sod(evDates(e).s)), end: ymd(sod(evDates(e).e)), title: e.summary, sub: e.location, attrs: `data-act="boda" data-id="${esc(e.id)}" data-cal="${esc(e._cal)}"` })),
+    ...excelBodas().filter(x => !calDays.has(x.fecha)).map(x => ({ d: x.fecha, end: x.fecha, title: "Boda " + x.pareja, sub: x.lugar, attrs: `data-act="xbd" data-k="${esc(x.key)}"` })),
+  ].sort((p, q) => (p.d < q.d ? -1 : 1));
+  const fut = rows.filter(r => r.end >= td), past = rows.filter(r => r.end < td).reverse();
+  const card = r => { const dd = new Date(r.d + "T00:00:00"), n = Math.round((dd - today) / 864e5);
+    return `<div class="ev" ${r.attrs}><div class="bar" style="background:${S.colors.boda}"></div><div class="grow"><div class="t">${esc(r.title)}</div><div class="s">${esc(fmtDay(dd))}${r.sub ? " · " + esc(r.sub) : ""}</div></div>${n >= 0 ? `<span class="muted">${n} d</span>` : ""}</div>`; };
+  let h = `<h1>Bodas</h1>${seg("bodas")}<p class="muted">${fut.length} próximas · ${past.length} pasadas</p><h2>Próximas</h2><div class="card">${fut.length ? fut.map(card).join("") : `<div class="empty">No hay bodas futuras</div>`}</div>`;
+  const byYear = {}; past.forEach(r => (byYear[r.d.slice(0, 4)] ||= []).push(r));
+  Object.keys(byYear).sort((x, y) => y - x).forEach(y => h += `<h2>${y} <span class="muted">· ${byYear[y].length}</span></h2><div class="card">${byYear[y].map(card).join("")}</div>`);
   main().innerHTML = h;
 }
 
@@ -202,16 +213,22 @@ async function viewFiles(q) {
 }
 
 async function viewContratos() {
-  const c = cache("contratos"); if (c) paintContratos(c); else loading("Buscando contratos…");
-  try { const files = await G.driveContracts(); cache("contratos", files); if (st.tab === "contratos") paintContratos(files); } catch (e) { fail(e); }
+  const c = cache("contratos2"); if (c) paintContratos(c); else loading("Buscando contratos…");
+  try {
+    let files = await G.driveContractsSigned();
+    if (!files) files = (await G.driveContratos()).map(f => ({ ...f, _group: String((f.name.match(/\b(20\d\d)\b/) || [])[1] || new Date(f.createdTime || f.modifiedTime).getFullYear()) }));
+    cache("contratos2", files); if (st.tab === "contratos") paintContratos(files);
+  } catch (e) { fail(e); }
 }
 const cleanContract = n => n.replace(/\.(pdf|docx?|odt)$/i, "").replace(/\b(contratos?|firmado|nuevo|rv-?\d*|video|fotos?|boda|para|recuerdo visual)\b/gi, " ").replace(/[-–_.]+/g, " ").replace(/\s+/g, " ").trim();
 function paintContratos(files) {
-  const byYear = {};
-  files.forEach(f => { const m = f.name.match(/\b(20\d\d)\b/); (byYear[m ? m[1] : new Date(f.createdTime || f.modifiedTime).getFullYear()] ||= []).push(f); });
-  let h = `<h1>Contratos</h1><p class="muted">${files.length} archivos con “contrato” en el nombre, agrupados por año de creación. Se abren en Drive.</p>
+  const by = {}; files.forEach(f => (by[f._group || "Sin año"] ||= []).push(f));
+  const order = k => /^\d{4}$/.test(k) ? 0 : k === "Plantillas" ? 1 : 2;
+  const keys = Object.keys(by).sort((x, y) => order(x) - order(y) || (order(x) === 0 ? y - x : x < y ? -1 : 1));
+  const signed = files.filter(f => f._group !== "Plantillas").length;
+  let h = `<h1>Contratos</h1><p class="muted">${signed} archivos firmados, por año, más las plantillas. Se abren en Drive.</p>
     <input id="cq" type="search" placeholder="Filtrar por nombre de pareja…" style="margin:8px 0">`;
-  Object.keys(byYear).sort((a, b) => b - a).forEach(y => h += `<h2>${y} <span class="muted">· ${byYear[y].length}</span></h2><div class="card cgroup">${byYear[y].map(f => fileRow(f, cleanContract(f.name) ? "" : "")).join("")}</div>`);
+  keys.forEach(y => { by[y].sort((p, q) => ((q.modifiedTime || "") < (p.modifiedTime || "") ? -1 : 1)); h += `<h2>${esc(y)} <span class="muted">· ${by[y].length}</span></h2><div class="card cgroup">${by[y].map(f => fileRow(f)).join("")}</div>`; });
   if (!files.length) h += `<div class="empty">No he encontrado ninguno.</div>`;
   main().innerHTML = h;
 }
@@ -297,11 +314,12 @@ function paintCobros() {
   const unpaid = all.filter(x => !x.paid), late = unpaid.filter(x => x.fecha < hoy && x.apagar != null);
   const sum = l => l.reduce((s, x) => s + (x.apagar || 0), 0);
   const list = inYear.filter(x => f === "todo" || (f === "pend" ? !x.paid : x.paid)).sort((a, c) => f === "cobr" ? (a.fecha < c.fecha ? 1 : -1) : (a.fecha < c.fecha ? -1 : 1));
-  const py = y === "todas" ? String(new Date().getFullYear()) : y, ofYear = all.filter(x => x.fecha.startsWith(py) && x.apagar != null);
-  const done = sum(ofYear.filter(x => x.paid)), tot = sum(ofYear), pct = tot ? Math.round(done * 100 / tot) : 0;
-  let h = head + `<div class="statrow"><div class="stat"><div class="muted">Por cobrar (próximas bodas)</div><div class="num">${eur(sum(unpaid.filter(x => x.fecha >= hoy)))}</div><div class="s2">${pl(unpaid.filter(x => x.fecha >= hoy && x.apagar != null).length)}</div></div>
+  const py = y === "todas" ? String(new Date().getFullYear()) : y, ofYear = all.filter(x => x.fecha.startsWith(py) && x.apagar != null && x.total != null);
+  // ingresado = reserva (pack − a pagar, ya cobrada al reservar) + lo cobrado después
+  const tot = ofYear.reduce((s, x) => s + x.total, 0), done = ofYear.reduce((s, x) => s + Math.max(0, x.total - x.apagar) + (x.paid ? x.apagar : 0), 0), pct = tot ? Math.round(done * 100 / tot) : 0;
+  let h = head + `<div class="statrow"><div class="stat"><div class="muted">Por cobrar (próximas bodas)</div><div class="num">${eur(sum(unpaid.filter(x => x.fecha >= hoy)))}</div><div class="s2">${pl(unpaid.filter(x => x.fecha >= hoy && x.apagar != null).length)} · sin las reservas, que ya están ingresadas</div></div>
     <div class="stat ${late.length ? "warn" : ""}"><div class="muted">Hechas sin cobrar</div><div class="num">${late.length ? eur(sum(late)) : "Al día ✓"}</div><div class="s2">${late.length ? pl(late.length) : "Nada atrasado"}</div></div></div>
-    <div class="card"><div class="row"><div class="grow muted">Cobrado en ${py}</div><b>${eur(done)}</b><span class="muted">&nbsp;de ${eur(tot)}</span></div><div class="prog"><i style="width:${pct}%"></i></div></div>
+    <div class="card"><div class="row"><div class="grow muted">Ingresado en ${py} (reservas + cobros)</div><b>${eur(done)}</b><span class="muted">&nbsp;de ${eur(tot)}</span></div><div class="prog"><i style="width:${pct}%"></i></div></div>
     <div class="chips">${[["pend", "Pendientes"], ["cobr", "Cobradas"], ["todo", "Todas"]].map(([k, l]) => `<button class="chip ${f === k ? "on" : ""}" data-act="cf" data-k="${k}">${l}</button>`).join("")}</div>
     <div class="chips">${["todas", ...years].map(k => `<button class="chip ${y === k ? "on" : ""}" data-act="cy" data-k="${k}">${k === "todas" ? "Todos los años" : k}</button>`).join("")}</div>`;
   if (y === "todas") {
@@ -309,7 +327,7 @@ function paintCobros() {
     Object.keys(g).sort((a, c) => f === "cobr" ? c - a : a - c).forEach(k => h += `<h2>${k} <span class="muted">· ${g[k].length}</span></h2><div class="card">${g[k].map(x => cobRow(x, hoy)).join("")}</div>`);
   } else h += `<div class="card">${list.map(x => cobRow(x, hoy)).join("")}</div>`;
   if (!list.length) h += `<div class="empty">Nada en esta lista</div>`;
-  h += `<p class="muted note">El estado sale del color de la celda «A pagar» en tu Excel (verde = cobrado). Los colores son orientativos: si algo no cuadra, se corrige en el Excel y aquí se actualiza al volver a entrar.</p>
+  h += `<p class="muted note">La reserva se da por ingresada: solo se cuenta como pendiente lo que pone en «A pagar». El estado sale del color de esa celda en tu Excel (verde = cobrado). Los colores son orientativos: si algo no cuadra, se corrige en el Excel y aquí se actualiza al volver a entrar.</p>
     ${b.file && b.file.webViewLink ? `<a class="btn ghost" style="display:block;text-align:center;text-decoration:none" href="${esc(b.file.webViewLink)}" target="_blank" rel="noopener">Abrir el Excel</a>` : ""}`;
   main().innerHTML = h;
 }
@@ -412,6 +430,7 @@ function showLogin(expired) {
 }
 
 // ---------- formularios ----------
+const defaultCal = w => ((w.find(c => (CONFIG.EXTRA_CALENDARS || []).includes(c.id)) || w.find(c => c.primary) || w[0] || {}).id);
 function evForm(ev) {
   const isNew = !ev, d = ev ? evDates(ev) : null, base = new Date(st.sel); base.setHours(10, 0, 0, 0);
   const sd = d ? d.s : base, ed = d ? d.e : new Date(base.getTime() + 36e5), all = d ? d.allDay : false;
@@ -419,7 +438,7 @@ function evForm(ev) {
   const rem = ev?.reminders?.overrides?.[0]?.minutes;
   const el = sheet(`<h2 style="margin-top:0">${isNew ? "Nuevo evento" : "Editar evento"}</h2>
     <label>Título</label><input id="f-t" value="${esc(ev?.summary || "")}" placeholder="Boda Marta y Juan">
-    <label>Calendario</label><select id="f-c" ${isNew ? "" : "disabled"}>${writable.map(c => `<option value="${esc(c.id)}" ${(ev ? ev._cal === c.id : c.primary) ? "selected" : ""}>${esc(c.summaryOverride || c.summary)}</option>`).join("")}</select>
+    <label>Calendario</label><select id="f-c" ${isNew ? "" : "disabled"}>${writable.map(c => `<option value="${esc(c.id)}" ${(ev ? ev._cal === c.id : c.id === defaultCal(writable)) ? "selected" : ""}>${esc(c.summaryOverride || c.summary)}</option>`).join("")}</select>
     <label class="row" style="color:var(--ink)"><input type="checkbox" id="f-all" style="width:auto" ${all ? "checked" : ""}> Todo el día</label>
     <div class="row"><div class="grow"><label>Día</label><input type="date" id="f-d" value="${ymd(sd)}"></div><div class="grow" id="f-tw"><label>Inicio</label><input type="time" id="f-s" value="${fmtTime(sd)}"></div><div class="grow" id="f-ew"><label>Fin</label><input type="time" id="f-e" value="${fmtTime(ed)}"></div></div>
     <label>Lugar</label><input id="f-l" value="${esc(ev?.location || "")}">
@@ -460,6 +479,7 @@ document.addEventListener("click", async e => {
   if (act === "ev") { const ev = eventsById.get(D.cal + "|" + D.id); if (ev) evForm(ev); return; }
   if (act === "boda") { const ev = eventsById.get(D.cal + "|" + D.id); if (ev) bodaSheet(ev); return; }
   if (act === "new-ev") return evForm(null);
+  if (act === "xbd") { const x = excelBodas().find(v => v.key === D.k); if (x) cobSheet(x); return; }
   if (act === "cf") { st.cf = D.k; return paintCobros(); }
   if (act === "cy") { st.cy = D.k; return paintCobros(); }
   if (act === "cob") { const x = cobItems().find(v => v.key === D.k); if (x) cobSheet(x); return; }
@@ -542,6 +562,7 @@ async function boot() {
   if (!(await G.ensureToken())) return showLogin(false);
   try {
     st.cals = await G.calendarList();
+    if (await G.addSharedCalendars(st.cals)) st.cals = await G.calendarList();
     const prim = st.cals.find(c => c.primary); if (prim) G.rememberEmail(prim.id);
     const cs = cache("sheet"); if (cs) { st.ideas = cache("ideas") || []; st.tareas = cache("tareas") || []; }
   } catch (e) { return fail(e); }
