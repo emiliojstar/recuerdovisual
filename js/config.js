@@ -1,7 +1,7 @@
 // Configuración pública (no es un secreto: el ID de cliente de Google es público por diseño).
 // Se rellena al crear el proyecto en Google Cloud (ver README.md).
 export const CONFIG = {
-  GOOGLE_CLIENT_ID: "PEGAR_AQUI_EL_CLIENT_ID.apps.googleusercontent.com",
+  GOOGLE_CLIENT_ID: "470521738881-o2a516sdt7k9sb5386pu1utm188gfv2j.apps.googleusercontent.com",
   SCOPES: [
     "https://www.googleapis.com/auth/calendar",
     "https://www.googleapis.com/auth/drive.readonly",

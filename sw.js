@@ -1,4 +1,4 @@
-const VERSION = "rv-v1";
+const VERSION = "rv-v2";
 const SHELL = ["./", "index.html", "css/app.css", "js/app.js", "js/google.js", "js/config.js", "manifest.webmanifest"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener("activate", e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== VERSION).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
