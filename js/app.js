@@ -262,7 +262,7 @@ function fail(e) {
   main().innerHTML = `<div class="banner">No he podido cargar: ${esc(e.message)}</div>`; console.error(e);
 }
 function showLogin(expired) {
-  main().innerHTML = `<div class="login"><h1>Recuerdo <em>Visual</em></h1><p class="muted">${expired ? "La sesión ha caducado." : "Entra con la cuenta de la empresa para ver el calendario y los archivos."}</p><button class="btn" data-act="login">Entrar con Google</button></div>`;
+  main().innerHTML = `<div class="login"><img class="logo-full" src="icons/logo-full.png" alt="Recuerdo Visual Bodas"><p class="muted">${expired ? "La sesión ha caducado." : "Entra con la cuenta de la empresa para ver el calendario y los archivos."}</p><button class="btn" data-act="login">Entrar con Google</button></div>`;
 }
 
 // ---------- formularios ----------

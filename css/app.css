@@ -1,8 +1,8 @@
 :root{
   --bg:#faf6f1; --card:#fff; --ink:#2b2622; --muted:#8a8078; --line:#ece4da;
-  --accent:#b5655a; --accent-2:#7d8b73; --gold:#b8975a;
+  --accent:#d9694f; --accent-2:#2b2622; --gold:#f59078; --coral:#f59078;
   --boda:#b5655a; --sesion:#c08a3e; --reunion:#5f7a8a; --entrega:#7d8b73; --otro:#9a8f86;
-  --serif: ui-serif,"Iowan Old Style","Palatino Linotype",Georgia,serif;
+  --serif: "Playfair Display",ui-serif,"Iowan Old Style","Palatino Linotype",Georgia,serif;
   --sans: -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
   --tab-h:64px;
 }
@@ -13,7 +13,7 @@ h1,h2,h3{font-family:var(--serif);font-weight:500;margin:0}
 h1{font-size:28px;line-height:1.15} h1 em,h2 em{color:var(--accent);font-style:italic}
 h2{font-size:20px;margin:22px 0 10px}
 header.top{padding:calc(env(safe-area-inset-top) + 18px) 20px 6px;display:flex;align-items:center;gap:12px}
-header.top .logo{height:34px;max-width:140px;object-fit:contain}
+header.top .logo{height:30px;width:auto;object-fit:contain}
 header.top .brand{font-family:var(--serif);font-size:20px;letter-spacing:.2px}
 header.top .grow{flex:1}
 main{padding:0 16px 24px;max-width:640px;margin:0 auto}
@@ -97,3 +97,5 @@ nav.tabs button.on svg{transform:translateY(-2px) scale(1.12)}
 .skel{display:grid;gap:12px;margin:18px 0}
 .skel i{display:block;height:74px;border-radius:16px;background:linear-gradient(90deg,#f1e9df 25%,#faf6f1 50%,#f1e9df 75%);background-size:200% 100%;animation:shimmer 1.4s linear infinite}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+.login{text-align:center}.login .logo-full{width:min(70%,260px);margin:18px auto 8px;display:block}
