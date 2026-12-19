@@ -98,7 +98,7 @@ function paintHoy(events, wed, recent) {
   const days = [0, 1, 2, 3, 4, 5, 6, 7].map(i => addDays(today, i));
   const hoyEv = events.filter(e => evOnDay(e, today));
   const next = wed.find(e => evDates(e).s >= today);
-  let h = `<h1>${["Buenas noches","Buenos días","Buenas tardes","Buenas tardes"][Math.floor(new Date().getHours()/6)]}<br><em>${esc(fmtDay(today))}</em></h1>`;
+  let h = `<div class="avs"><img src="icons/avatar-emilio.svg" alt=""><img src="icons/avatar-marina.svg" alt=""></div><h1>${["Buenas noches","Buenos días","Buenas tardes","Buenas tardes"][Math.floor(new Date().getHours()/6)]}<br><em>${esc(fmtDay(today))}</em></h1>`;
   if (next) {
     const n = Math.round((sod(evDates(next).s) - today) / 864e5);
     h += `<div class="card hero" data-act="ev" data-id="${esc(next.id)}" data-cal="${esc(next._cal)}"><div class="muted">Próxima boda</div>
