@@ -187,6 +187,15 @@ def run():
             # Bodas: mezcla calendario y Excel
             pg.click("#tabs button[data-k=bodas]"); pg.wait_for_selector("[data-act=boda]"); pg.wait_for_function("document.querySelector('#main').innerText.includes('Cinco y Seis')", timeout=8000)
             bt = pg.inner_text("#main"); check("Marta y Juan" in bt and "Pareja Siete y Ocho" in bt and "Pareja Cinco y Seis" in bt, "Bodas une las del calendario con las del Excel")
+            # Mapa de bodas por provincia
+            pg.click("[data-act=go][data-t=mapa]"); pg.wait_for_selector(".mapcard svg path.prov.main"); pg.click("[data-act=myear][data-y=todos]"); pg.wait_for_selector(".mtot")
+            pg.wait_for_timeout(1200); mt = pg.inner_text("#main")
+            check(pg.locator(".mtot b").inner_text().strip() == "4" and pg.locator(".mrow", has_text="Almería").locator("b").inner_text().strip() == "2", "Mapa: cuenta las bodas por provincia (Almería 2 de 4)")
+            check(pg.locator("circle.pin").count() >= 3, "Mapa: hay un pin por cada municipio con bodas")
+            pg.screenshot(path="/tmp/rv_mapa.png")
+            pg.click(".mrow >> text=Almería"); pg.wait_for_selector(".sheet"); check("Pareja Uno y Dos" in pg.inner_text(".sheet") and "Pareja Siete y Ocho" in pg.inner_text(".sheet"), "Mapa: al tocar una provincia salen sus bodas")
+            pg.click(".sheet [data-act=close]")
+            pg.click("#tabs button[data-k=bodas]"); pg.wait_for_selector("[data-act=boda],[data-act=xbd]")
             # Cobros desde el Excel
             pg.click("#tabs button[data-k=bodas]"); pg.wait_for_selector(".seg"); pg.click(".seg button:has-text('Cobros')"); pg.wait_for_selector(".cob")
             ct = pg.inner_text("#main")

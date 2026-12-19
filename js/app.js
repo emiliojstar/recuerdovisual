@@ -2,6 +2,8 @@ import { CONFIG } from "./config.js";
 import * as G from "./google.js";
 import { initPull } from "./pull.js";
 import { parseGrid, keyOf, eur } from "./bodas.js";
+import { GEO } from "./geo.js";
+import { resumen, PROV, MAIN } from "./mapa.js";
 import { parseFicha, fichaFor, fichaHtml, fichaResumen, fichaPhones, parseIdeasDoc, ideaId } from "./fichas.js";
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -325,6 +327,40 @@ function modoBodaHtml(b) {
 }
 setInterval(() => { const el = document.getElementById("bm-next"); if (el && st.lastHoy && st.tab === "hoy") { const b = bodaHoy(st.lastHoy[1]); const ns = b && nextStep(fichaDe(b.fecha, b.title)); if (ns) el.innerHTML = esc(ns.txt) + (ns.en ? ` <small>· ${ns.en}</small>` : ""); } }, 30000);
 
+// ---- Mapa: cuántas bodas hay en cada provincia por año (sale del Excel) ----
+const PCOL = { "04": "#d9694f", "18": "#7d8b73", "30": "#5f7a8a" };
+async function viewMapa() {
+  if (!st.bx) st.bx = cache("bodasx");
+  paintMapa();
+  await loadBodasX(); if (st.tab === "mapa") paintMapa();
+}
+function paintMapa() {
+  const all = excelBodas(), years = [...new Set(all.map(x => x.fecha.slice(0, 4)))].sort();
+  if (!st.mapYear || (st.mapYear !== "todos" && !years.includes(st.mapYear))) st.mapYear = years.includes(String(new Date().getFullYear())) ? String(new Date().getFullYear()) : "todos";
+  const items = st.mapYear === "todos" ? all : all.filter(x => x.fecha.startsWith(st.mapYear)), R = resumen(items); st.mapR = R;
+  const cnt = p => (R.por[p] || []).length, otras = Object.keys(R.por).filter(p => !MAIN.includes(p)).reduce((s, p) => s + R.por[p].length, 0), max = Math.max(1, ...MAIN.map(cnt));
+  const provs = GEO.provs.map(p => `<path class="prov ${MAIN.includes(p.id) ? "main" : ""}" d="${p.d}" ${MAIN.includes(p.id) ? `style="--c:${PCOL[p.id]}" data-act="mp" data-p="${p.id}"` : ""}/>`).join("");
+  const labels = MAIN.map(p => { const g = GEO.provs.find(x => x.id === p); return `<g class="plab" style="--c:${PCOL[p]}" data-act="mp" data-p="${p}"><text x="${g.cx}" y="${g.cy - 6}" class="pn">${PROV[p]}</text><text x="${g.cx}" y="${g.cy + 26}" class="pc" data-count="${cnt(p)}">${cnt(p)}</text></g>`; }).join("");
+  const pins = R.pins.filter(c => c.y > 0 && c.y < GEO.h && c.x > 0 && c.x < GEO.w).map((c, i) => `<circle class="pin" style="--d:${300 + i * 45}ms;fill:${PCOL[c.p] || "#9a8f86"}" cx="${c.x}" cy="${c.y}" r="${4 + 2.2 * Math.sqrt(c.l.length)}" data-act="mp" data-p="${c.p}" data-m="${esc(c.n)}"/>`).join("");
+  const row = (p, l, c, col) => `<div class="mrow" ${p ? `data-act="mp" data-p="${p}"` : ""}><span class="dot" style="background:${col}"></span><div class="grow">${l}<div class="mbar"><i style="width:${(c / max) * 100}%;background:${col}"></i></div></div><b data-count="${c}">${c}</b></div>`;
+  main().innerHTML = `<h1>Bodas</h1>${seg("mapa")}
+    <div class="chips">${[...years, "todos"].map(y => `<button class="chip ${st.mapYear === y ? "on" : ""}" data-act="myear" data-y="${y}">${y === "todos" ? "Todos" : y}</button>`).join("")}</div>
+    <div class="card mapcard"><svg viewBox="0 0 ${GEO.w} ${GEO.h}" role="img" aria-label="Mapa de bodas por provincia">${provs}${labels}${pins}</svg></div>
+    <div class="card" style="margin-top:12px"><div class="mtot"><b data-count="${items.length}">${items.length}</b><span class="muted"> bodas ${st.mapYear === "todos" ? "contratadas en total" : "en " + st.mapYear}</span></div>
+      ${MAIN.map(p => row(p, PROV[p], cnt(p), PCOL[p])).join("")}
+      ${otras ? row("", "Otras provincias", otras, "#9a8f86") : ""}
+      ${R.sin.length ? `<div class="mrow" data-act="mp" data-p="sin"><span class="dot" style="background:#d9d0c6"></span><div class="grow">Sin identificar<div class="muted">Toca para ver los lugares</div></div><b>${R.sin.length}</b></div>` : ""}</div>
+    <p class="muted note">Sale del Excel «BODAS CONTRATADAS» (columna de lugar), con las bodas ya hechas y las contratadas. Si una boda tiene dos lugares, cuenta en el primero.</p>`;
+}
+function mapaSheet(p, m) {
+  const R = st.mapR || { por: {}, pins: [], sin: [] };
+  const l = p === "sin" ? R.sin : m ? (R.pins.find(c => c.p === p && c.n === m) || { l: [] }).l : R.por[p] || [];
+  const title = p === "sin" ? "Sin identificar" : (m ? m + " · " : "") + PROV[p];
+  sheet(`<h2 style="margin-top:0">${esc(title)}</h2><p class="muted">${l.length} ${l.length === 1 ? "boda" : "bodas"}${st.mapYear === "todos" ? "" : " en " + st.mapYear}</p>
+    <div class="card">${[...l].sort((a, b) => (a.fecha < b.fecha ? -1 : 1)).map(x => `<div class="ev" data-act="xbd" data-k="${esc(x.key)}"><div class="grow"><div class="t">${esc(x.pareja)}</div><div class="s">${esc(fmtShort(x.fecha))}${x.lugar ? " · " + esc(x.lugar) : ""}</div></div></div>`).join("") || '<div class="empty">Ninguna</div>'}</div>
+    <div class="btns"><button class="ghost btn" data-act="close">Cerrar</button></div>`);
+}
+
 // ---- Buscador general ----
 const nq = s => (s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 const hit = (q, ...fields) => { const h = nq(fields.join(" ")); return q.split(/\s+/).filter(Boolean).every(w => h.includes(w)); };
@@ -352,7 +388,7 @@ function searchAll(raw) {
 document.addEventListener("input", e => { if (e.target.id === "gq") searchAll(e.target.value); });
 
 // ---- Bodas · Entregas · Cobros ----
-const seg = a => `<div class="seg">${[["bodas", "Bodas"], ["entregas", "Entregas"], ["cobros", "Cobros"]].map(([k, l]) => `<button class="${a === k ? "on" : ""}" data-act="go" data-t="${k}">${l}</button>`).join("")}</div>`;
+const seg = a => `<div class="seg">${[["bodas", "Bodas"], ["entregas", "Entregas"], ["cobros", "Cobros"], ["mapa", "Mapa"]].map(([k, l]) => `<button class="${a === k ? "on" : ""}" data-act="go" data-t="${k}">${l}</button>`).join("")}</div>`;
 const pl = n => n + (n === 1 ? " boda" : " bodas");
 const fmtShort = f => { if (!f) return ""; const d = new Date(f + "T00:00:00"); return `${d.getDate()} ${MESES[d.getMonth()].slice(0, 3)} ${d.getFullYear()}`; };
 const daysFrom = f => Math.round((sod(new Date()) - new Date(f + "T00:00:00")) / 864e5);
@@ -504,7 +540,7 @@ function viewAjustes() {
     <h2>Personas (tareas e ideas)</h2><div class="card"><label>Persona 1</label><input id="p1" value="${esc(st.people[0] || "")}"><label>Persona 2</label><input id="p2" value="${esc(st.people[1] || "")}"><button class="btn" style="margin-top:12px" data-act="save-people">Guardar nombres</button></div>
     <h2>Cuenta</h2><div class="card"><button class="ghost btn" data-act="logout" style="width:100%">Cerrar sesión</button></div>`;
 }
-const VIEWS = { buscar: viewBuscar, hoy: viewHoy, cal: viewCal, bodas: viewBodas, entregas: viewEntregas, cobros: viewCobros, files: () => viewFiles(), mas: viewMas, contratos: viewContratos, ideas: viewIdeas, tareas: viewTareas, ajustes: viewAjustes };
+const VIEWS = { mapa: viewMapa, buscar: viewBuscar, hoy: viewHoy, cal: viewCal, bodas: viewBodas, entregas: viewEntregas, cobros: viewCobros, files: () => viewFiles(), mas: viewMas, contratos: viewContratos, ideas: viewIdeas, tareas: viewTareas, ajustes: viewAjustes };
 
 function fail(e) {
   if (e instanceof G.AuthError) return showLogin(true);
@@ -584,6 +620,8 @@ document.addEventListener("click", async e => {
   if (act === "search") { const q = $("#q").value.trim(); return q ? viewFiles(q) : viewFiles(); }
   if (act === "fav") { const cur = st.path[st.path.length - 1]; const i = S.favs.findIndex(f => f.id === cur.id); i >= 0 ? S.favs.splice(i, 1) : S.favs.push(cur); saveS(); return viewFiles(); }
   if (act === "go") return setTab(D.t);
+  if (act === "myear") { st.mapYear = D.y; return paintMapa(); }
+  if (act === "mp") return mapaSheet(D.p, D.m);
   if (act === "ficha") { const f = (st.fichas || cache("fichas") || []).find(x => x.id === D.id); if (f) sheet(`<h2 style="margin-top:0">${esc(f.name)}</h2><p class="muted">${esc(fmtShort(f.fecha))}</p>${fichaHtml(f, esc)}<div class="btns"><button class="ghost btn" data-act="close">Cerrar</button></div>`); return; }
   if (act === "logout") { G.logout(); return showLogin(); }
   if (act === "save-people") { try { await G.updateRow(st.sheetId, "Config", 2, { clave: "persona1", valor: $("#p1").value.trim() }); await G.updateRow(st.sheetId, "Config", 3, { clave: "persona2", valor: $("#p2").value.trim() }); st.people = [$("#p1").value.trim(), $("#p2").value.trim()].filter(Boolean); toast("Guardado"); } catch (er) { toast("Error: " + er.message); } return; }
@@ -635,7 +673,7 @@ function animate() {
 }
 function setTab(t) { st.tab = t; st.animNext = true; st.filter = "todo"; if (t !== "files") st.path = []; render(); window.scrollTo(0, 0); }
 async function render() {
-  const nav = ["entregas", "cobros"].includes(st.tab) ? "bodas" : ["hoy", "cal", "bodas", "files", "mas"].includes(st.tab) ? st.tab : "mas";
+  const nav = ["entregas", "cobros", "mapa"].includes(st.tab) ? "bodas" : ["hoy", "cal", "bodas", "files", "mas"].includes(st.tab) ? st.tab : "mas";
   document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.k === nav));
   const obs = new MutationObserver(() => { if (st.animNext && !main().querySelector(".skel")) { st.animNext = false; obs.disconnect(); animate(); } });
   if (st.animNext) obs.observe(main(), { childList: true });

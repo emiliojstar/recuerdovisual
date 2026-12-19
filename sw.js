@@ -1,5 +1,5 @@
-const VERSION = "rv-v13";
-const SHELL = ["./", "index.html", "css/app.css", "js/app.js", "js/google.js", "js/pull.js", "js/bodas.js", "js/fichas.js", "js/config.js", "manifest.webmanifest"];
+const VERSION = "rv-v14";
+const SHELL = ["./", "index.html", "css/app.css", "js/app.js", "js/google.js", "js/pull.js", "js/bodas.js", "js/fichas.js", "js/mapa.js", "js/geo.js", "js/config.js", "manifest.webmanifest"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener("activate", e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== VERSION).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener("fetch", e => {
