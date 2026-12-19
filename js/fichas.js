@@ -73,3 +73,6 @@ export function ideaId(titulo) {
   for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
   return "d_" + (h >>> 0).toString(36);
 }
+
+// Teléfonos de la ficha como [etiqueta corta, número]
+export const fichaPhones = f => f ? f.rows.filter(r => isPhone(r[1])).map(r => [r[0].replace(/^contacto (de la |del |de )?/i, "").trim() || r[0], r[1]]) : [];

@@ -2,7 +2,7 @@ import { CONFIG } from "./config.js";
 import * as G from "./google.js";
 import { initPull } from "./pull.js";
 import { parseGrid, keyOf, eur } from "./bodas.js";
-import { parseFicha, fichaFor, fichaHtml, fichaResumen, parseIdeasDoc, ideaId } from "./fichas.js";
+import { parseFicha, fichaFor, fichaHtml, fichaResumen, fichaPhones, parseIdeasDoc, ideaId } from "./fichas.js";
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -107,8 +107,10 @@ function paintHoy(events, wed, recent) {
   const hero = xNext && xNext.fecha < evDay
     ? { title: "Boda " + xNext.pareja, d: new Date(xNext.fecha + "T00:00:00"), attrs: `data-act="xbd" data-k="${esc(xNext.key)}"` }
     : nextEv ? { title: nextEv.summary, d: evDates(nextEv).s, attrs: `data-act="boda" data-id="${esc(nextEv.id)}" data-cal="${esc(nextEv._cal)}"` } : null;
+  const bm = bodaHoy(wed);
   let h = `<div class="avs"><img src="icons/avatar-emilio.svg" alt=""><img src="icons/avatar-marina.svg" alt=""></div><h1>Hola <em>Picu</em></h1>`;
-  if (hero) {
+  if (bm) h += modoBodaHtml(bm);
+  if (hero && !bm) {
     const n = Math.round((sod(hero.d) - today) / 864e5);
     h += `<div class="card hero" ${hero.attrs}><div class="muted">Próxima boda</div>
       <div class="row"><div class="big" data-count="${n}">${n}</div><div class="grow"><div style="font-family:var(--serif);font-size:19px">${esc(hero.title)}</div>
@@ -295,6 +297,61 @@ async function loadFichas() {
 }
 const fichaDe = (fecha, nombre) => fichaFor(st.fichas || cache("fichas"), fecha, nombre, ymd(new Date()));
 
+// ---- MODO BODA: si hoy hay boda, Hoy se convierte en la hoja de ruta del día ----
+const EQUIPO = ["Baterías cargadas", "Tarjetas vacías y formateadas", "Objetivos y flashes", "Micrófonos", "Cargadores y powerbank", "Ficha y contactos revisados"];
+const hm = d => String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+function bodaHoy(wed) {
+  const td = ymd(new Date()), demo = location.hash === "#boda", ok = f => demo ? f >= td : f === td;
+  const c = [...wed.map(e => ({ title: e.summary, fecha: ymd(sod(evDates(e).s)), end: ymd(sod(evDates(e).e)) })).filter(x => demo ? x.fecha >= td : x.fecha <= td && x.end >= td),
+    ...excelBodas().filter(x => ok(x.fecha)).map(x => ({ title: "Boda " + x.pareja, fecha: x.fecha }))].sort((p, q) => (p.fecha < q.fecha ? -1 : 1));
+  return c[0] ? { title: c[0].title, fecha: demo ? c[0].fecha : td, demo } : null;
+}
+function nextStep(f) {
+  if (!f || !f.horario.length) return null;
+  const now = hm(new Date()), nx = f.horario.find(x => x.h > now);
+  if (!nx) return { txt: "Ya está todo el horario hecho. ¡Buen trabajo!" };
+  const [h, m] = nx.h.split(":").map(Number), d = new Date(); const mins = h * 60 + m - (d.getHours() * 60 + d.getMinutes());
+  return { txt: `${nx.h} · ${nx.t}`, en: mins < 60 ? `en ${mins} min` : `en ${Math.floor(mins / 60)} h ${mins % 60} min` };
+}
+function modoBodaHtml(b) {
+  const f = fichaDe(b.fecha, b.title), ns = b.demo ? null : nextStep(f), now = hm(new Date());
+  const done = JSON.parse(localStorage.getItem("rv_bm_" + b.fecha) || "[]"), phones = fichaPhones(f);
+  const where = f && f.lugar ? f.lugar : "";
+  return `<div class="bm"><div class="tag">Modo boda${b.demo ? " · vista previa" : ""}</div><h2>${esc(b.title.replace(/^boda\s+/i, ""))}</h2>
+    <div class="where">${f && f.cer ? "Ceremonia " + esc(f.cer) : ""}${where ? " · " + esc(where) : ""}</div>
+    ${ns ? `<div class="nextbox"><b>Siguiente</b><div id="bm-next">${esc(ns.txt)}${ns.en ? ` <small>· ${ns.en}</small>` : ""}</div></div>` : ""}
+    <div class="acts">${where ? `<a href="https://maps.google.com/?daddr=${encodeURIComponent(where)}" target="_blank" rel="noopener">Ir al sitio</a>` : ""}${phones.map(([l, n]) => `<a href="tel:${esc(n.replace(/[^\d+]/g, ""))}">Llamar · ${esc(l)}</a>`).join("")}</div>
+    ${f && f.horario.length ? `<h3>Horario</h3><div class="tl">${f.horario.map(x => `<div class="${!b.demo && x.h <= now ? "past" : ""}"><span>${esc(x.h)}</span>${esc(x.t)}</div>`).join("")}</div>` : `<p class="where">No hay ficha con horario para hoy en la carpeta de Drive.</p>`}
+    <h3>Equipo</h3>${EQUIPO.map((e, i) => `<div class="chk ${done.includes(i) ? "on" : ""}" data-act="bm-chk" data-i="${i}" data-f="${esc(b.fecha)}"><i></i>${esc(e)}</div>`).join("")}</div>`;
+}
+setInterval(() => { const el = document.getElementById("bm-next"); if (el && st.lastHoy && st.tab === "hoy") { const b = bodaHoy(st.lastHoy[1]); const ns = b && nextStep(fichaDe(b.fecha, b.title)); if (ns) el.innerHTML = esc(ns.txt) + (ns.en ? ` <small>· ${ns.en}</small>` : ""); } }, 30000);
+
+// ---- Buscador general ----
+const nq = s => (s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+const hit = (q, ...fields) => { const h = nq(fields.join(" ")); return q.split(/\s+/).filter(Boolean).every(w => h.includes(w)); };
+function viewBuscar() {
+  main().innerHTML = `<h1>Buscar</h1><input id="gq" type="search" placeholder="Pareja, lugar, contrato, idea…" autocomplete="off" value="${esc(st.gq || "")}"><div id="gr"></div>`;
+  $("#gq").focus(); if (st.gq) searchAll(st.gq);
+  if (!st.sheetId) ensureSheet().catch(() => {});
+  Promise.all([loadBodasX(), loadFichas(), (!cache("contratos2") ? G.driveContractsSigned().then(f => f && cache("contratos2", f)) : 0)]).then(() => { if (st.tab === "buscar" && st.gq) searchAll(st.gq); }).catch(() => {});
+}
+function searchAll(raw) {
+  st.gq = raw; const q = nq(raw.trim()), out = $("#gr"); if (!out) return;
+  if (!q) { out.innerHTML = ""; return; }
+  const sec = (t, rows) => rows.length ? `<h2>${t} <span class="muted">· ${rows.length}</span></h2><div class="card">${rows.join("")}</div>` : "";
+  const bodas = excelBodas().filter(x => hit(q, x.pareja, x.lugar, x.nota, x.fecha)).slice(0, 12).map(x => `<div class="ev" data-act="xbd" data-k="${esc(x.key)}"><div class="grow"><div class="t">${esc(x.pareja)}</div><div class="s">${esc(fmtShort(x.fecha))}${x.lugar ? " · " + esc(x.lugar) : ""}</div></div></div>`);
+  const fichas = (st.fichas || cache("fichas") || []).filter(f => hit(q, f.name, f.lugar, f.rows.map(r => r.join(" ")).join(" "), f.notas.join(" "))).slice(0, 10).map(f => `<div class="ev" data-act="ficha" data-id="${esc(f.id)}"><div class="grow"><div class="t">Ficha · ${esc(f.name)}</div><div class="s">${esc(fmtShort(f.fecha))}${f.lugar ? " · " + esc(f.lugar) : ""}</div></div></div>`);
+  const contr = (cache("contratos2") || []).filter(f => hit(q, f.name, f._group)).slice(0, 12).map(f => fileRow(f, " · " + esc(f._group || "")));
+  const ideas = allIdeas().filter(i => hit(q, i.titulo, i.descripcion)).slice(0, 10).map(ideaRow);
+  const tareas = (st.tareas || []).filter(t => hit(q, t.titulo, t.responsable)).slice(0, 10).map(taskRow);
+  out.innerHTML = sec("Bodas", bodas) + sec("Fichas", fichas) + sec("Contratos", contr) + sec("Ideas", ideas) + sec("Tareas", tareas) + `<div id="gd"><div class="empty spin">Buscando también en el Drive…</div></div>`;
+  clearTimeout(st.gT); st.gT = setTimeout(async () => {
+    try { const r = await G.driveSearch(raw.trim()); if (st.gq !== raw || !$("#gd")) return; $("#gd").innerHTML = r.length ? `<h2>En el Drive <span class="muted">· ${r.length}</span></h2><div class="card">${r.slice(0, 20).map(f => fileRow(f)).join("")}</div>` : (out.querySelector(".card") ? "" : '<div class="empty">Nada encontrado</div>'); }
+    catch (e) { if ($("#gd")) $("#gd").innerHTML = ""; }
+  }, 450);
+}
+document.addEventListener("input", e => { if (e.target.id === "gq") searchAll(e.target.value); });
+
 // ---- Bodas · Entregas · Cobros ----
 const seg = a => `<div class="seg">${[["bodas", "Bodas"], ["entregas", "Entregas"], ["cobros", "Cobros"]].map(([k, l]) => `<button class="${a === k ? "on" : ""}" data-act="go" data-t="${k}">${l}</button>`).join("")}</div>`;
 const pl = n => n + (n === 1 ? " boda" : " bodas");
@@ -448,7 +505,7 @@ function viewAjustes() {
     <h2>Personas (tareas e ideas)</h2><div class="card"><label>Persona 1</label><input id="p1" value="${esc(st.people[0] || "")}"><label>Persona 2</label><input id="p2" value="${esc(st.people[1] || "")}"><button class="btn" style="margin-top:12px" data-act="save-people">Guardar nombres</button></div>
     <h2>Cuenta</h2><div class="card"><button class="ghost btn" data-act="logout" style="width:100%">Cerrar sesión</button></div>`;
 }
-const VIEWS = { hoy: viewHoy, cal: viewCal, bodas: viewBodas, entregas: viewEntregas, cobros: viewCobros, files: () => viewFiles(), mas: viewMas, contratos: viewContratos, ideas: viewIdeas, tareas: viewTareas, ajustes: viewAjustes };
+const VIEWS = { buscar: viewBuscar, hoy: viewHoy, cal: viewCal, bodas: viewBodas, entregas: viewEntregas, cobros: viewCobros, files: () => viewFiles(), mas: viewMas, contratos: viewContratos, ideas: viewIdeas, tareas: viewTareas, ajustes: viewAjustes };
 
 function fail(e) {
   if (e instanceof G.AuthError) return showLogin(true);
@@ -528,6 +585,8 @@ document.addEventListener("click", async e => {
   if (act === "search") { const q = $("#q").value.trim(); return q ? viewFiles(q) : viewFiles(); }
   if (act === "fav") { const cur = st.path[st.path.length - 1]; const i = S.favs.findIndex(f => f.id === cur.id); i >= 0 ? S.favs.splice(i, 1) : S.favs.push(cur); saveS(); return viewFiles(); }
   if (act === "go") return setTab(D.t);
+  if (act === "bm-chk") { const k = "rv_bm_" + D.f, l = JSON.parse(localStorage.getItem(k) || "[]"), i = +D.i, n = l.includes(i) ? l.filter(x => x !== i) : [...l, i]; localStorage.setItem(k, JSON.stringify(n)); a.classList.toggle("on"); return; }
+  if (act === "ficha") { const f = (st.fichas || cache("fichas") || []).find(x => x.id === D.id); if (f) sheet(`<h2 style="margin-top:0">${esc(f.name)}</h2><p class="muted">${esc(fmtShort(f.fecha))}</p>${fichaHtml(f, esc)}<div class="btns"><button class="ghost btn" data-act="close">Cerrar</button></div>`); return; }
   if (act === "logout") { G.logout(); return showLogin(); }
   if (act === "save-people") { try { await G.updateRow(st.sheetId, "Config", 2, { clave: "persona1", valor: $("#p1").value.trim() }); await G.updateRow(st.sheetId, "Config", 3, { clave: "persona2", valor: $("#p2").value.trim() }); st.people = [$("#p1").value.trim(), $("#p2").value.trim()].filter(Boolean); toast("Guardado"); } catch (er) { toast("Error: " + er.message); } return; }
   if (act === "new-idea") return simpleForm("Nueva idea", [{ k: "titulo", l: "Idea" }, { k: "descripcion", l: "Descripción / referencias", area: 1 }, { k: "etiqueta", l: "Etiqueta (boda real, educativo, tendencia…)" }, { k: "estado", l: "Estado", o: ESTADOS, v: "idea" }, { k: "autor", l: "Quién la apunta", o: people() }],

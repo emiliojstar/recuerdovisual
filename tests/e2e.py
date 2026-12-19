@@ -172,6 +172,18 @@ def run():
             check("FINCA DE PRUEBA" in sh and "600111222" in sh and sh.index("09:00") < sh.index("11:00") < sh.index("12:30"), "La ficha de la boda sale completa y con el horario ordenado")
             check(pg.locator(".sheet a[href^='tel:']").count() >= 1, "Los teléfonos de la ficha son enlaces para llamar")
             pg.click(".sheet [data-act=close]")
+            # Modo boda (vista previa con #boda) y buscador general
+            pg.goto("http://localhost:8123/#boda"); pg.reload(); pg.wait_for_selector(".bm", timeout=15000); pg.wait_for_function("document.querySelector('.bm').innerText.includes('FINCA')", timeout=8000)
+            bm = pg.inner_text(".bm"); check("MODO BODA" in bm.upper() and "Siete y Ocho" in bm and "12:30" in bm and "Baterías" in bm, "Modo boda: nombre, ceremonia, horario y lista del equipo")
+            check(pg.locator(".bm a[href^='tel:']").count() == 1 and pg.locator(".bm a[href*='maps.google']").count() == 1, "Modo boda: botones de llamar e ir al sitio")
+            pg.wait_for_timeout(1300); pg.screenshot(path="/tmp/rv_bm.png")
+            pg.click(".bm .chk"); pg.reload(); pg.wait_for_selector(".bm .chk.on", timeout=8000); check(True, "La lista del equipo recuerda lo marcado")
+            pg.goto("http://localhost:8123/"); pg.reload(); pg.wait_for_selector(".hero", timeout=15000)
+            pg.click("header .srch"); pg.wait_for_selector("#gq"); pg.fill("#gq", "siete"); pg.wait_for_function("document.querySelector('#gr').innerText.includes('Siete y Ocho')", timeout=8000)
+            gt = pg.inner_text("#gr"); check("Bodas" in gt and "Ficha" in gt, "Buscador: encuentra bodas y fichas")
+            pg.fill("#gq", "draw my"); pg.wait_for_function("document.querySelector('#gr').innerText.includes('Ideas')", timeout=8000); check(True, "Buscador: encuentra ideas")
+            pg.fill("#gq", "lucia"); pg.wait_for_function("document.querySelector('#gr').innerText.includes('Contratos')", timeout=8000); check(True, "Buscador: encuentra contratos")
+            pg.click("#tabs button[data-k=hoy]"); pg.wait_for_selector(".hero")
             check("recuerdovisual31@gmail.com" in state["cal_added"], "La app añade sola el calendario compartido de la empresa")
             # Bodas: mezcla calendario y Excel
             pg.click("#tabs button[data-k=bodas]"); pg.wait_for_selector("[data-act=boda]"); pg.wait_for_function("document.querySelector('#main').innerText.includes('Cinco y Seis')", timeout=8000)
