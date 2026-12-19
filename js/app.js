@@ -107,7 +107,7 @@ function paintHoy(events, wed, recent) {
   const hero = xNext && xNext.fecha < evDay
     ? { title: "Boda " + xNext.pareja, d: new Date(xNext.fecha + "T00:00:00"), attrs: `data-act="xbd" data-k="${esc(xNext.key)}"` }
     : nextEv ? { title: nextEv.summary, d: evDates(nextEv).s, attrs: `data-act="boda" data-id="${esc(nextEv.id)}" data-cal="${esc(nextEv._cal)}"` } : null;
-  let h = `<div class="avs"><img src="icons/avatar-emilio.svg" alt=""><img src="icons/avatar-marina.svg" alt=""></div><h1>${["Buenas noches","Buenos días","Buenas tardes","Buenas tardes"][Math.floor(new Date().getHours()/6)]}<br><em>${esc(fmtDay(today))}</em></h1>`;
+  let h = `<div class="avs"><img src="icons/avatar-emilio.svg" alt=""><img src="icons/avatar-marina.svg" alt=""></div><h1>Hola <em>Picu</em></h1>`;
   if (hero) {
     const n = Math.round((sod(hero.d) - today) / 864e5);
     h += `<div class="card hero" ${hero.attrs}><div class="muted">Próxima boda</div>
@@ -140,9 +140,9 @@ function paintCal(evs) {
   const lead = (first.getDay() + 6) % 7, start = addDays(first, -lead), todayS = ymd(new Date());
   let grid = ["L","M","X","J","V","S","D"].map(x => `<div class="dow">${x}</div>`).join("");
   for (let i = 0; i < 42; i++) {
-    const d = addDays(start, i), on = filtered.filter(e => evOnDay(e, d));
-    const kinds = [...new Set(on.map(classify))].slice(0, 4);
-    grid += `<div class="d ${d.getMonth() !== m.getMonth() ? "out" : ""} ${ymd(d) === todayS ? "today" : ""} ${ymd(d) === ymd(st.sel) ? "sel" : ""}" data-act="day" data-d="${ymd(d)}">${d.getDate()}<span class="dots">${kinds.map(k => `<i style="background:${ymd(d) === ymd(st.sel) ? "#fff" : S.colors[k]}"></i>`).join("")}</span></div>`;
+    const d = addDays(start, i), on = filtered.filter(e => evOnDay(e, d)).sort((x, y) => (x.start.date ? 0 : 1) - (y.start.date ? 0 : 1) || (evDates(x).s - evDates(y).s));
+    const sel = ymd(d) === ymd(st.sel), chips = on.slice(0, 2).map(e => `<i class="mc" style="background:${S.colors[classify(e)]}">${esc(e.summary || "(sin título)")}</i>`).join("");
+    grid += `<div class="d ${d.getMonth() !== m.getMonth() ? "out" : ""} ${ymd(d) === todayS ? "today" : ""} ${sel ? "sel" : ""}" data-act="day" data-d="${ymd(d)}"><b>${d.getDate()}</b>${chips}${on.length > 2 ? `<span class="more">+${on.length - 2} más</span>` : ""}</div>`;
   }
   const dayEv = filtered.filter(e => evOnDay(e, st.sel));
   main().innerHTML = `<div class="cal-head"><button data-act="prev">‹</button><h2 style="margin:0">${MESES[m.getMonth()]} <em>${m.getFullYear()}</em></h2><button data-act="next">›</button></div>

@@ -126,7 +126,7 @@ def run():
             check("Próxima boda" in t and ("Marta y Juan" in t or "Siete y Ocho" in t), "Hoy muestra la próxima boda con cuenta atrás")
             pg.screenshot(path="/tmp/rv_hoy.png")
             pg.click("#tabs button[data-k=cal]"); pg.wait_for_selector(".month .d")
-            check(pg.locator(".month .d .dots i").count() > 0, "Calendario pinta puntos de colores")
+            check(pg.locator(".month .d .mc").count() > 0, "Calendario muestra el título de los eventos dentro de cada día")
             pg.screenshot(path="/tmp/rv_cal.png")
             pg.click("[data-act=new-ev]"); pg.fill("#f-t","Prueba nueva"); pg.click("#f-save"); until(lambda: len(state["created"])>=1)
             check(len(state["created"]) == 1 and state["created"][0]["summary"] == "Prueba nueva", "Crear evento envía POST a Google")
