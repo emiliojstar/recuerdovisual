@@ -106,6 +106,34 @@ def run():
             # sin sesión
             ctx2 = b.new_context(viewport={"width":390,"height":844}); p2 = ctx2.new_page(); p2.goto("http://localhost:8123/"); p2.wait_for_selector("[data-act=login]")
             check(True, "Sin sesión muestra botón de Google")
+            # sesión larga: sin token válido, solo sid -> el servidor da uno nuevo
+            WK = {"refresh":0,"exchange":0,"logout":0}
+            def wk(route, request):
+                h={"access-control-allow-origin":"*","access-control-allow-headers":"*","access-control-allow-methods":"*"}
+                if request.method=="OPTIONS": return route.fulfill(status=204, headers=h)
+                u=request.url
+                if u.endswith("/refresh"): WK["refresh"]+=1; return route.fulfill(status=200, content_type="application/json", headers=h, body=json.dumps({"access_token":"nuevo","expires_in":3600}))
+                if u.endswith("/exchange"): WK["exchange"]+=1; return route.fulfill(status=200, content_type="application/json", headers=h, body=json.dumps({"sid":"a"*64,"access_token":"tok","expires_in":3600}))
+                if u.endswith("/logout"): WK["logout"]+=1; return route.fulfill(status=200, content_type="application/json", headers=h, body="{}")
+                route.fulfill(status=404, headers=h)
+            ctx3 = b.new_context(viewport={"width":390,"height":844})
+            ctx3.add_init_script("if(!localStorage.getItem('rv_sid')) localStorage.setItem('rv_sid','"+"a"*64+"');")
+            ctx3.route(re.compile(r"https://(www\.googleapis\.com|sheets\.googleapis\.com)/.*"), handle)
+            ctx3.route(re.compile(r"https://rv-auth\..*"), wk)
+            p3 = ctx3.new_page(); PG[0]=p3; p3.goto("http://localhost:8123/"); p3.wait_for_selector(".ev", timeout=20000)
+            check(WK["refresh"]>=1, "Con sesión larga y sin token pide uno nuevo al servidor")
+            check(p3.evaluate("JSON.parse(localStorage.getItem('rv_token')).access_token") == "nuevo", "Token renovado guardado")
+            # regreso de Google con ?code
+            ctx4 = b.new_context(viewport={"width":390,"height":844})
+            ctx4.add_init_script("localStorage.setItem('rv_state','abc');")
+            ctx4.route(re.compile(r"https://(www\.googleapis\.com|sheets\.googleapis\.com)/.*"), handle)
+            ctx4.route(re.compile(r"https://rv-auth\..*"), wk)
+            p4 = ctx4.new_page(); PG[0]=p4; p4.goto("http://localhost:8123/?code=xyz&state=abc"); p4.wait_for_selector(".ev", timeout=20000)
+            check(WK["exchange"]==1 and p4.evaluate("localStorage.getItem('rv_sid')")=="a"*64, "Regreso de Google canjea el código y guarda la sesión larga")
+            p4.evaluate("document.querySelector('[data-act=logout]') && 0")
+            # cerrar sesión borra la sesión larga
+            p4.evaluate("import('./js/google.js').then(g=>g.logout())"); p4.wait_for_timeout(800)
+            check(WK["logout"]==1 and p4.evaluate("localStorage.getItem('rv_sid')") is None, "Cerrar sesión avisa al servidor y borra la sesión")
             # xss
             EVENTS.append({"id":"x","summary":"<img src=x onerror=window.__xss=1>","status":"confirmed","start":{"dateTime":iso(now.replace(hour=20))},"end":{"dateTime":iso(now.replace(hour=21))}})
             pg.click("#tabs button[data-k=hoy]"); pg.wait_for_timeout(2000)

@@ -3,7 +3,7 @@ import { CONFIG } from "./config.js";
 const K_TOKEN = "rv_token";      // {access_token, expires_at}
 const K_STATE = "rv_state";
 const K_HINT = "rv_hint";        // email usado, para login_hint
-const K_SILENT = "rv_silent_try";
+const K_SID = "rv_sid";          // sesión larga guardada en el servidor (Cloudflare)
 
 const redirectUri = () => location.origin + location.pathname;
 
@@ -22,60 +22,89 @@ export function loadToken() {
 
 export function hasEverLoggedIn() { return !!localStorage.getItem(K_HINT); }
 
-export function startLogin({ silent = false } = {}) {
+function saveToken(access_token, expires_in) {
+  const exp = Date.now() + (parseInt(expires_in || 3600, 10) - 60) * 1000;
+  localStorage.setItem(K_TOKEN, JSON.stringify({ access_token, expires_at: exp }));
+}
+
+async function worker(path, body) {
+  const r = await fetch(CONFIG.AUTH_URL + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const data = await r.json().catch(() => ({}));
+  return { ok: r.ok, status: r.status, data };
+}
+
+export function startLogin() {
   const state = rand();
   localStorage.setItem(K_STATE, state);
   const p = new URLSearchParams({
     client_id: CONFIG.GOOGLE_CLIENT_ID,
     redirect_uri: redirectUri(),
-    response_type: "token",
+    response_type: "code",
     scope: CONFIG.SCOPES.join(" "),
+    access_type: "offline",
     include_granted_scopes: "true",
     state,
-    prompt: silent ? "none" : "select_account",
+    prompt: "select_account consent",
   });
-  const hint = localStorage.getItem(K_HINT);
-  if (hint && silent) p.set("login_hint", hint);
   location.href = "https://accounts.google.com/o/oauth2/v2/auth?" + p;
 }
 
-// Procesa el regreso desde Google. Devuelve {ok, error?}
-export function handleRedirect() {
-  if (!location.hash || location.hash.length < 2) return null;
-  const h = new URLSearchParams(location.hash.slice(1));
-  if (!h.has("access_token") && !h.has("error")) return null;
-  history.replaceState(null, "", location.pathname + location.search);
-  if (h.get("state") !== localStorage.getItem(K_STATE)) return { ok: false, error: "state" };
+// Procesa el regreso desde Google (?code=...). Devuelve null si no hay regreso, o {ok, error?}
+export async function handleRedirect() {
+  const q = new URLSearchParams(location.search);
+  if (!q.has("code") && !q.has("error")) return null;
+  const code = q.get("code"), err = q.get("error"), state = q.get("state");
+  history.replaceState(null, "", location.pathname);
+  if (state !== localStorage.getItem(K_STATE)) return { ok: false, error: "state" };
   localStorage.removeItem(K_STATE);
-  if (h.has("error")) return { ok: false, error: h.get("error") };
-  const exp = Date.now() + (parseInt(h.get("expires_in") || "3600", 10) - 60) * 1000;
-  localStorage.setItem(K_TOKEN, JSON.stringify({ access_token: h.get("access_token"), expires_at: exp }));
-  sessionStorage.removeItem(K_SILENT);
-  return { ok: true };
+  if (err) return { ok: false, error: err };
+  try {
+    const r = await worker("/exchange", { code });
+    if (!r.ok) return { ok: false, error: r.data.error || "exchange" };
+    localStorage.setItem(K_SID, r.data.sid);
+    saveToken(r.data.access_token, r.data.expires_in);
+    return { ok: true };
+  } catch { return { ok: false, error: "network" }; }
 }
 
-export function trySilentOnce() {
-  if (sessionStorage.getItem(K_SILENT)) return false;
-  sessionStorage.setItem(K_SILENT, "1");
-  startLogin({ silent: true });
-  return true;
+let refreshing = null;
+// Devuelve un token válido: el guardado o uno nuevo pedido al servidor. null si hay que entrar de nuevo.
+export async function ensureToken(force = false) {
+  if (!force) { const t = loadToken(); if (t) return t; }
+  const sid = localStorage.getItem(K_SID);
+  if (!sid) return null;
+  if (!refreshing) refreshing = (async () => {
+    try {
+      const r = await worker("/refresh", { sid });
+      if (r.ok) { saveToken(r.data.access_token, r.data.expires_in); return r.data.access_token; }
+      if (r.status === 401 || r.status === 400) { localStorage.removeItem(K_SID); localStorage.removeItem(K_TOKEN); }
+    } catch {}
+    return null;
+  })().finally(() => { refreshing = null; });
+  return refreshing;
 }
 
 export function rememberEmail(email) { if (email) localStorage.setItem(K_HINT, email); }
 export function logout() {
-  localStorage.removeItem(K_TOKEN);
+  const sid = localStorage.getItem(K_SID);
+  localStorage.removeItem(K_TOKEN); localStorage.removeItem(K_SID);
+  if (sid) worker("/logout", { sid }).catch(() => {});
 }
 
 export class AuthError extends Error {}
 
 async function api(url, opts = {}) {
-  const token = loadToken();
+  let token = await ensureToken();
   if (!token) throw new AuthError("no-token");
-  const r = await fetch(url, {
-    ...opts,
-    headers: { Authorization: "Bearer " + token, "Content-Type": "application/json", ...(opts.headers || {}) },
-  });
-  if (r.status === 401) { localStorage.removeItem(K_TOKEN); throw new AuthError("expired"); }
+  const call = t => fetch(url, { ...opts, headers: { Authorization: "Bearer " + t, "Content-Type": "application/json", ...(opts.headers || {}) } });
+  let r = await call(token);
+  if (r.status === 401) {
+    localStorage.removeItem(K_TOKEN);
+    token = await ensureToken(true);
+    if (!token) throw new AuthError("expired");
+    r = await call(token);
+    if (r.status === 401) { localStorage.removeItem(K_TOKEN); throw new AuthError("expired"); }
+  }
   if (r.status === 204) return null;
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error((data.error && data.error.message) || "Error " + r.status);

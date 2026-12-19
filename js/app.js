@@ -382,16 +382,16 @@ async function render() {
 
 async function boot() {
   buildNav();
-  const r = G.handleRedirect();
+  const r = await G.handleRedirect();
   if (r && !r.ok && r.error !== "state") { /* silencioso fallido */ }
-  if (!G.loadToken()) { if (G.hasEverLoggedIn() && !r && G.trySilentOnce()) return; return showLogin(r && !r.ok && r.error !== "interaction_required" && r.error !== "login_required" ? false : false); }
+  if (!(await G.ensureToken())) return showLogin(false);
   try {
     st.cals = await G.calendarList();
     const prim = st.cals.find(c => c.primary); if (prim) G.rememberEmail(prim.id);
     const cs = cache("sheet"); if (cs) { st.ideas = cache("ideas") || []; st.tareas = cache("tareas") || []; }
   } catch (e) { return fail(e); }
   st.animNext = true; render();
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && G.loadToken() && !document.querySelector(".sheet")) render(); else if (document.visibilityState === "visible" && !G.loadToken()) location.reload(); });
+  document.addEventListener("visibilitychange", async () => { if (document.visibilityState !== "visible") return; const t = await G.ensureToken(); if (t && !document.querySelector(".sheet")) render(); else if (!t) location.reload(); });
 }
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 boot();
