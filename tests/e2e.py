@@ -97,7 +97,7 @@ def handle(route, request):
         return j({"files":FILES})
     return j({})
 
-FICHA_HTML = """<html><body><p><span>PAREJA SIETE Y OCHO &nbsp;@@</span></p><table><tr><td><p>Contacto de la novia</p></td><td><p>600111222</p></td></tr><tr><td><p>Casa del novio</p></td><td><p>Calle Falsa 1, Ciudad</p></td></tr><tr><td><p>Ceremonia y celebraci&oacute;n</p></td><td><p>FINCA DE PRUEBA, ALMERIA</p></td></tr></table>
+FICHA_HTML = """<html><body><p><span>PAREJA SIETE Y OCHO &nbsp;@@</span></p><table><tr><td><p>Contacto de la novia</p></td><td><p>600111222</p></td></tr><tr><td><p>Casa del novio</p></td><td><p>Calle Falsa 1, Ciudad</p></td></tr><tr><td><p>Casa de la novia</p></td><td><p>misma casa que novio</p></td></tr><tr><td><p>Ceremonia y celebraci&oacute;n</p></td><td><p>FINCA DE PRUEBA, ALMERIA</p></td></tr></table>
 <p>12:30 empieza ceremonia</p><p></p><p>09:00 empezar novio</p><p>11:00 empezar novia</p></body></html>"""
 IDEAS_HTML = """<html><body><ol><li><span>Recap del a&ntilde;o</span></li><li><span>Un draw my life </span><span>de nuestra historia</span></li><li><span>Reel de prueba tres</span></li></ol></body></html>"""
 PG=[None]
@@ -175,7 +175,8 @@ def run():
             # Modo boda (vista previa con #boda) y buscador general
             pg.goto("http://localhost:8123/#boda"); pg.reload(); pg.wait_for_selector(".bm", timeout=15000); pg.wait_for_function("document.querySelector('.bm').innerText.includes('FINCA')", timeout=8000)
             bm = pg.inner_text(".bm"); check("MODO BODA" in bm.upper() and "Siete y Ocho" in bm and "12:30" in bm and "Baterías" not in bm, "Modo boda: nombre, ceremonia y horario, sin lista de equipo")
-            check(pg.locator(".bm a[href^='tel:']").count() == 1 and pg.locator(".bm a[href*='maps.google']").count() == 1, "Modo boda: botones de llamar e ir al sitio")
+            check("DIRECCIONES" in bm.upper() and "Calle Falsa 1" in bm and "Misma casa" in bm and pg.locator(".bm .dirs a").count() == 2 and "Calle%20Falsa%201" in pg.locator(".bm .dirs a").nth(1).get_attribute("href"), "Modo boda: direcciones de las casas, con «misma casa» apuntando a la otra")
+            check(pg.locator(".bm a[href^='tel:']").count() == 1 and pg.locator(".bm .acts a[href*='maps.google']").count() == 1, "Modo boda: botones de llamar e ir al sitio")
             pg.wait_for_timeout(1300); pg.screenshot(path="/tmp/rv_bm.png")
             pg.goto("http://localhost:8123/"); pg.reload(); pg.wait_for_selector(".hero", timeout=15000)
             pg.click("header .srch"); pg.wait_for_selector("#gq"); pg.fill("#gq", "siete"); pg.wait_for_function("document.querySelector('#gr').innerText.includes('Siete y Ocho')", timeout=8000)

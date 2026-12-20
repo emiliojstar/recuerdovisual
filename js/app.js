@@ -314,6 +314,12 @@ function nextStep(f) {
   const [h, m] = nx.h.split(":").map(Number), d = new Date(); const mins = h * 60 + m - (d.getHours() * 60 + d.getMinutes());
   return { txt: `${nx.h} · ${nx.t}`, en: mins < 60 ? `en ${mins} min` : `en ${Math.floor(mins / 60)} h ${mins % 60} min` };
 }
+// Direcciones de las casas (y del lugar) a partir de la ficha; «misma casa que novio» apunta a la dirección del otro
+function direcciones(f) {
+  if (!f) return [];
+  const casas = f.rows.filter(r => /^casa/i.test(r[0])), real = casas.filter(r => !/^misma/i.test(r[1]));
+  return casas.map(([l, v]) => /^misma/i.test(v) ? [l, "Misma casa", (real[0] || [])[1] || ""] : [l, v, v]).filter(x => x[2]);
+}
 function modoBodaHtml(b) {
   const f = fichaDe(b.fecha, b.title), ns = b.demo ? null : nextStep(f), now = hm(new Date());
   const phones = fichaPhones(f);
@@ -322,6 +328,7 @@ function modoBodaHtml(b) {
     <div class="where">${f && f.cer ? "Ceremonia " + esc(f.cer) : ""}${where ? " · " + esc(where) : ""}</div>
     ${ns ? `<div class="nextbox"><b>Siguiente</b><div id="bm-next">${esc(ns.txt)}${ns.en ? ` <small>· ${ns.en}</small>` : ""}</div></div>` : ""}
     <div class="acts">${where ? `<a href="https://maps.google.com/?daddr=${encodeURIComponent(where)}" target="_blank" rel="noopener">Ir al sitio</a>` : ""}${phones.map(([l, n]) => `<a href="tel:${esc(n.replace(/[^\d+]/g, ""))}">Llamar · ${esc(l)}</a>`).join("")}</div>
+    ${(dirs => dirs.length ? `<h3>Direcciones</h3><div class="dirs">${dirs.map(([l, v, q]) => `<a href="https://maps.google.com/?daddr=${encodeURIComponent(q)}" target="_blank" rel="noopener"><span>${esc(l)}</span><b>${esc(v)}</b></a>`).join("")}</div>` : "")(direcciones(f))}
     ${f && f.horario.length ? `<h3>Horario</h3><div class="tl">${f.horario.map(x => `<div class="${!b.demo && x.h <= now ? "past" : ""}"><span>${esc(x.h)}</span>${esc(x.t)}</div>`).join("")}</div>` : `<p class="where">No hay ficha con horario para hoy en la carpeta de Drive.</p>`}
     </div>`;
 }

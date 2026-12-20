@@ -181,3 +181,6 @@ header.top .srch svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke
 /* iPhone (icono de inicio): banda sólida bajo la barra de estado para que el contenido no se vea difuminado detrás */
 body::before{content:"";position:fixed;top:0;left:0;right:0;height:env(safe-area-inset-top);background:var(--bg);z-index:30;pointer-events:none}
 html{overscroll-behavior-y:none}
+
+.bm .dirs a{display:block;color:#fff;text-decoration:none;padding:9px 0;border-top:1px solid rgba(255,255,255,.15)}
+.bm .dirs span{display:block;font-size:12px;opacity:.75}.bm .dirs b{font-weight:500;font-size:15px}
