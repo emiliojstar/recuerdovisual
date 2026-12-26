@@ -17,7 +17,7 @@ FILES = [
  {"id":"f3","name":"CREATIVO 1-POST.jpg","mimeType":"image/jpeg","modifiedTime":"2026-11-03T12:31:35Z","webViewLink":"https://drive.google.com/file/d/2"},
 ]
 CONTRACTS = [dict(FILES[1]), {"id":"c2","name":"Contrato Lucía y Daniel Firmado.pdf","mimeType":"application/pdf","createdTime":"2025-09-20T11:09:57Z","modifiedTime":"2025-09-20T11:09:57Z","webViewLink":"https://drive.google.com/file/d/3"}]
-state = {"created": [], "sheet": {"Ideas": [], "Tareas": [], "Config": [["persona1","Marina"],["persona2",""]], "Entregas": []}, "patched": 0, "cal_added": []}
+state = {"created": [], "sheet": {"Ideas": [], "Tareas": [], "Config": [["persona1","Marina"],["persona2",""]], "Entregas": []}, "patched": 0, "cal_added": [], "ins": [], "trashed": []}
 # Excel inventado "BODAS CONTRATADAS": años de sección correctos, año de la celda de fecha deliberadamente mal
 def _cell(t, green=False, white=False, serial=None):
     c = {"formattedValue": t, "effectiveValue": {"stringValue": t}}
@@ -74,12 +74,23 @@ def handle(route, request):
             if r-2 < len(rows): rows[r-2] = v
             state["patched"] += 1; return j({})
         return j({})
+    GIF = "data:image/gif;base64,R0lGODlhAQABAAAAACw="
+    if "/upload/drive/v3/files" in u and m == "POST":
+        f = {"id": "U%d" % (len(state["ins"]) + 1), "name": "foto.jpg", "mimeType": "image/jpeg", "thumbnailLink": GIF, "appProperties": {"etiqueta": "Reel"}, "createdTime": "2026-12-26T10:00:00Z"}
+        state["ins"].append(f); return j(f)
+    if re.search(r"/drive/v3/files/U\d+", u) and m == "PATCH": state["trashed"].append(u.split("/files/")[1].split("?")[0]); state["ins"] = [x for x in state["ins"] if x["id"] not in state["trashed"]]; return j({})
+    if re.search(r"/drive/v3/files/[A-Za-z0-9]+\?alt=media", u): return route.fulfill(status=200, headers={"access-control-allow-origin":"*","content-type":"image/gif"}, body=bytes.fromhex("47494638396101000100800000ffffff00000021f90401000000002c00000000010001000002024401003b"))
     if "/export" in u:
         fid = u.split("/files/")[1].split("/")[0]
         dd = (datetime.now() + timedelta(days=5)).strftime("%d-%m-%Y")
         body = IDEAS_HTML if fid == "ID1" else FICHA_HTML.replace("@@", dd)
         return route.fulfill(status=200, headers={"access-control-allow-origin":"*","content-type":"text/html"}, body=body)
     if "/drive/v3/files" in u:
+        if "CREATIVOS" in u and "in+parents" not in u: return j({"files":[{"id":"CR","name":"02.CREATIVOS BODAS RV"}]})
+        if "%27CR%27+in+parents" in u: return j({"files":[{"id":"c1","name":"CREATIVO 1 POST.jpg","mimeType":"image/jpeg","thumbnailLink":GIF,"webViewLink":"https://drive.google.com/file/d/c1"},{"id":"c2","name":"CREATIVO 3.mov","mimeType":"video/quicktime","webViewLink":"https://drive.google.com/file/d/c2"},{"id":"CB","name":"BUENOS","mimeType":"application/vnd.google-apps.folder"}]})
+        if "%27CB%27+in+parents" in u: return j({"files":[{"id":"c3","name":"NEGRITA.jpg","mimeType":"image/jpeg","thumbnailLink":GIF,"webViewLink":"https://drive.google.com/file/d/c3"}]})
+        if "Inspiraci" in u and "in+parents" not in u: return j({"files":[{"id":"IN","name":"Recuerdo Visual - Inspiración"}]})
+        if "%27IN%27+in+parents" in u: return j({"files":list(state["ins"])})
         if "IDEAS+CONTENIDO" in u: return j({"files":[{"id":"ID1","name":"IDEAS CONTENIDO","webViewLink":"https://docs.google.com/document/d/ID1/edit"}]})
         if "INFORMACI" in u and "in+parents" not in u: return j({"files":[{"id":"RI","name":"INFORMACIÓN DE LAS BODAS"}]})
         if "%27RI%27+in+parents" in u: return j({"files":[{"id":"IY25","name":"2025","mimeType":"application/vnd.google-apps.folder"},{"id":"IY26","name":"2026","mimeType":"application/vnd.google-apps.folder"},{"id":"IY27","name":"2027","mimeType":"application/vnd.google-apps.folder"}]})
@@ -188,6 +199,19 @@ def run():
             # Bodas: mezcla calendario y Excel
             pg.click("#tabs button[data-k=bodas]"); pg.wait_for_selector("[data-act=boda]"); pg.wait_for_function("document.querySelector('#main').innerText.includes('Cinco y Seis')", timeout=8000)
             bt = pg.inner_text("#main"); check("Marta y Juan" in bt and "Pareja Siete y Ocho" in bt and "Pareja Cinco y Seis" in bt, "Bodas une las del calendario con las del Excel")
+            # Creativos: oficiales (Drive) e inspiración (subida desde la app)
+            pg.click("#tabs button[data-k=mas]"); pg.click("[data-act=go][data-t=creativos]"); pg.wait_for_selector(".gal .gt")
+            check(pg.locator(".gal .gt").count() == 3 and "BUENOS" in pg.inner_text("#main"), "Creativos oficiales: salen los de la carpeta, también los de subcarpetas")
+            pg.wait_for_timeout(700); pg.screenshot(path="/tmp/rv_cr.png")
+            pg.click(".gt >> nth=0"); pg.wait_for_selector(".sheet .vwr img", timeout=8000); pg.click(".sheet [data-act=close]")
+            pg.click("[data-act=crtab][data-t=ins]"); pg.wait_for_selector("[data-act=cr-add]"); pg.click("[data-act=cr-add]"); pg.wait_for_selector("#cr-f")
+            from PIL import Image as _I; _I.new("RGB", (2400, 1600), (200, 120, 90)).save("/tmp/foto_test.jpg")
+            pg.set_input_files("#cr-f", "/tmp/foto_test.jpg"); pg.click("#cr-go"); until(lambda: len(state["ins"]) == 1)
+            pg.wait_for_selector("[data-act=cri]"); check(len(state["ins"]) == 1 and pg.locator("[data-act=cri]").count() == 1, "Inspiración: subir una foto desde la app")
+            pg.once("dialog", lambda d: d.accept()); pg.click("[data-act=cri]"); pg.wait_for_selector("#cr-del"); pg.click("#cr-del"); until(lambda: len(state["trashed"]) == 1)
+            pg.wait_for_timeout(800)
+            check(pg.locator("[data-act=cri]").count() == 0, "Inspiración: borrar una foto la manda a la papelera y desaparece")
+            pg.click("#tabs button[data-k=bodas]")
             # Mapa de bodas por provincia
             pg.click("[data-act=go][data-t=mapa]"); pg.wait_for_selector(".mapcard svg path.prov.main"); pg.click("[data-act=myear][data-y=todos]"); pg.wait_for_selector(".mtot")
             pg.wait_for_timeout(1200); mt = pg.inner_text("#main")

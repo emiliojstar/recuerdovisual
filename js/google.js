@@ -268,7 +268,7 @@ async function findFolder(name) {
   return ((await api(`${DRV}/files?${p}`)).files || [])[0] || null;
 }
 async function walkFolder(id, group, depth, out) {
-  const p = new URLSearchParams({ q: `'${qEsc(id)}' in parents and trashed = false`, fields: "files(id,name,mimeType,createdTime,modifiedTime,webViewLink)", pageSize: "500", supportsAllDrives: "true", includeItemsFromAllDrives: "true" });
+  const p = new URLSearchParams({ q: `'${qEsc(id)}' in parents and trashed = false`, fields: "files(id,name,mimeType,createdTime,modifiedTime,webViewLink,thumbnailLink)", pageSize: "500", supportsAllDrives: "true", includeItemsFromAllDrives: "true" });
   const kids = (await api(`${DRV}/files?${p}`)).files || [];
   await Promise.all(kids.map(k => k.mimeType === FOLDER ? (depth < 3 ? walkFolder(k.id, depth === 0 ? k.name : group, depth + 1, out) : null) : out.push({ ...k, _group: group || "Sin año" })));
 }
@@ -298,3 +298,35 @@ export async function ideasDoc() {
   const f = ((await api(`${DRV}/files?${p}`)).files || [])[0]; if (!f) return null;
   return { file: f, html: await exportHtml(f.id) };
 }
+
+// ---- Creativos oficiales (carpeta existente, solo lectura) e Inspiración (carpeta propia de la app) ----
+export async function driveCreativos() {
+  const root = await findFolder(CONFIG.CREATIVOS_FOLDER); if (!root) return null;
+  const out = []; await walkFolder(root.id, "", 0, out);
+  return out.filter(f => /^(image|video)\//.test(f.mimeType));
+}
+export async function imgBlobUrl(id) {
+  const token = await ensureToken(); if (!token) throw new AuthError("no-token");
+  const r = await fetch(`${DRV}/files/${encodeURIComponent(id)}?alt=media`, { headers: { Authorization: "Bearer " + token } });
+  if (!r.ok) throw new Error("Error " + r.status);
+  return URL.createObjectURL(await r.blob());
+}
+async function insFolder(create) {
+  let f = await findFolder(CONFIG.INSPIRACION_FOLDER);
+  if (!f && create) f = await api(`${DRV}/files?fields=id,name`, { method: "POST", body: JSON.stringify({ name: CONFIG.INSPIRACION_FOLDER, mimeType: FOLDER }) });
+  return f;
+}
+export async function insList() {
+  const f = await insFolder(false); if (!f) return [];
+  const p = new URLSearchParams({ q: `'${qEsc(f.id)}' in parents and trashed = false`, fields: "files(id,name,mimeType,createdTime,webViewLink,thumbnailLink,appProperties)", pageSize: "500", orderBy: "createdTime desc" });
+  return ((await api(`${DRV}/files?${p}`)).files || []);
+}
+export async function insUpload(blob, name, etiqueta) {
+  const f = await insFolder(true), token = await ensureToken(); if (!token) throw new AuthError("no-token");
+  const meta = { name, parents: [f.id], appProperties: { etiqueta: etiqueta || "" } }, b = "rvb" + Date.now();
+  const body = new Blob([`--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${b}\r\nContent-Type: ${blob.type || "image/jpeg"}\r\n\r\n`, blob, `\r\n--${b}--`]);
+  const r = await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,mimeType,createdTime,webViewLink,thumbnailLink,appProperties", { method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "multipart/related; boundary=" + b }, body });
+  const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error((d.error && d.error.message) || "Error " + r.status);
+  return d;
+}
+export const insTrash = id => api(`${DRV}/files/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ trashed: true }) });

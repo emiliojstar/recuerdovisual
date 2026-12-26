@@ -184,3 +184,10 @@ html{overscroll-behavior-y:none}
 
 .bm .dirs a{display:block;color:#fff;text-decoration:none;padding:9px 0;border-top:1px solid rgba(255,255,255,.15)}
 .bm .dirs span{display:block;font-size:12px;opacity:.75}.bm .dirs b{font-weight:500;font-size:15px}
+
+/* Creativos */
+.gal{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.gt{position:relative;aspect-ratio:1;border-radius:10px;overflow:hidden;background:#efe7df;cursor:pointer;animation:pop .35s both}
+.gt img,.gt .ph{width:100%;height:100%;object-fit:cover;display:block}
+.gt span{position:absolute;left:0;right:0;bottom:0;padding:14px 6px 4px;font-size:10px;line-height:12px;color:#fff;background:linear-gradient(transparent,rgba(30,20,15,.7));overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.gt .play{position:absolute;top:6px;right:6px;font-style:normal;font-size:11px;background:rgba(0,0,0,.55);color:#fff;border-radius:50%;width:22px;height:22px;display:flex;align-items:center;justify-content:center}

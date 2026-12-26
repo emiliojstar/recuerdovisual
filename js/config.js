@@ -10,6 +10,8 @@ export const CONFIG = {
   BODAS_FILE_NAME: "BODAS CONTRATADAS",
   CONTRACTS_FOLDER: "CONTRATOS FIRMADOS",
   TEMPLATES_FOLDER: "12.CONTRATOS",
+  CREATIVOS_FOLDER: "02.CREATIVOS BODAS RV",
+  INSPIRACION_FOLDER: "Recuerdo Visual - Inspiración",
   INFO_FOLDER: "INFORMACIÓN DE LAS BODAS",
   IDEAS_DOC: "IDEAS CONTENIDO",
   EXTRA_CALENDARS: ["recuerdovisual31@gmail.com"], // calendarios compartidos que la app añade sola

@@ -381,6 +381,65 @@ function confeti() {
     if (k < 1) requestAnimationFrame(f); else c.remove(); })(t0);
 }
 
+// ---- Creativos: oficiales (carpeta del Drive, solo lectura) + Inspiración (fotos que subís desde la app) ----
+const ETQ = ["Anuncio", "Reel", "Web", "Otra"], crName = f => f.name.replace(/\.[a-z0-9]{2,4}$/i, "");
+async function viewCreativos() {
+  const c = st.cr ||= { tab: "of", etq: "todas", of: cache("creativos") || null, ins: cache("inspiracion") || null };
+  paintCreativos();
+  const jobs = [];
+  if (c.tab === "of") jobs.push(G.driveCreativos().then(l => { c.of = l || []; cache("creativos", c.of); }));
+  else jobs.push(G.insList().then(l => { c.ins = l; cache("inspiracion", l); }));
+  try { await Promise.all(jobs); } catch (e) { if (e instanceof G.AuthError) return fail(e); toast("No se pudo cargar: " + e.message); }
+  if (st.tab === "creativos") paintCreativos();
+}
+function tile(f, act) {
+  const vid = /^video\//.test(f.mimeType);
+  return `<div class="gt" data-act="${act}" data-id="${esc(f.id)}">${f.thumbnailLink ? `<img alt="" loading="lazy" referrerpolicy="no-referrer" data-id="${esc(f.id)}" data-src="${esc(f.thumbnailLink.replace(/=s\d+$/, "=s400"))}">` : `<div class="ph"></div>`}${vid ? '<i class="play">▶</i>' : ""}<span>${esc(crName(f))}</span></div>`;
+}
+function paintCreativos() {
+  const c = st.cr, seg2 = `<div class="seg"><button class="${c.tab === "of" ? "on" : ""}" data-act="crtab" data-t="of">Oficiales</button><button class="${c.tab === "ins" ? "on" : ""}" data-act="crtab" data-t="ins">Inspiración</button></div>`;
+  let body;
+  if (c.tab === "of") {
+    if (!c.of) return void (main().innerHTML = `<h1>Creativos</h1>${seg2}<div class="skel"><i></i><i></i></div>`);
+    const g = {}; c.of.forEach(f => (g[f._group === "Sin año" ? "Principal" : f._group] ||= []).push(f));
+    body = Object.entries(g).sort((a, b) => (a[0] === "Principal" ? -1 : b[0] === "Principal" ? 1 : a[0].localeCompare(b[0]))).map(([k, l]) => `<h2>${esc(k)} <span class="muted">· ${l.length}</span></h2><div class="gal">${l.map(f => tile(f, "cro")).join("")}</div>`).join("") || '<div class="empty">No encuentro la carpeta de creativos en el Drive</div>';
+    body += `<p class="muted note">Es la carpeta «${esc(CONFIG.CREATIVOS_FOLDER)}» del Drive, solo para ver. Lo nuevo que metáis allí sale aquí.</p>`;
+  } else {
+    if (!c.ins) return void (main().innerHTML = `<h1>Creativos</h1>${seg2}<div class="skel"><i></i><i></i></div>`);
+    const l = c.ins.filter(f => c.etq === "todas" || (f.appProperties && f.appProperties.etiqueta) === c.etq);
+    body = `<div class="chips">${["todas", ...ETQ].map(e => `<button class="chip ${c.etq === e ? "on" : ""}" data-act="cretq" data-e="${e}">${e === "todas" ? "Todas" : e}</button>`).join("")}</div>
+      ${l.length ? `<div class="gal">${l.map(f => tile(f, "cri")).join("")}</div>` : '<div class="empty">Aún no hay inspiración. Pulsa + para subir fotos.</div>'}<button class="btn fab" data-act="cr-add">+</button>`;
+  }
+  main().innerHTML = `<h1>Creativos</h1>${seg2}${body}`;
+  main().querySelectorAll("img[data-src]").forEach(im => { im.onerror = async () => { im.onerror = null; try { im.src = await G.imgBlobUrl(im.dataset.id); } catch {} }; im.src = im.dataset.src; });
+}
+async function crViewer(f, mine) {
+  const vid = /^video\//.test(f.mimeType);
+  const el = sheet(`<h2 style="margin-top:0">${esc(crName(f))}</h2>${f.appProperties && f.appProperties.etiqueta ? `<p class="muted">${esc(f.appProperties.etiqueta)}</p>` : ""}
+    <div class="vwr">${vid ? '<div class="empty">Los vídeos se abren en el Drive</div>' : '<div class="skel"><i></i></div>'}</div>
+    <div class="btns"><button class="ghost btn" data-act="close">Cerrar</button>${f.webViewLink ? `<a class="btn" style="text-decoration:none;text-align:center" href="${esc(f.webViewLink)}" target="_blank" rel="noopener">Abrir en Drive</a>` : ""}</div>
+    ${mine ? '<div class="btns"><button class="danger btn" id="cr-del">Borrar de la app</button></div>' : ""}`);
+  if (mine) $("#cr-del", el).onclick = async () => { if (!confirm("¿Borrar esta imagen? Se mueve a la papelera del Drive.")) return; try { await G.insTrash(f.id); st.cr.ins = st.cr.ins.filter(x => x.id !== f.id); cache("inspiracion", st.cr.ins); el.remove(); paintCreativos(); } catch (e) { toast("Error: " + e.message); } };
+  if (!vid) try { const u = await G.imgBlobUrl(f.id); const v = $(".vwr", el); if (v) v.innerHTML = `<img src="${u}" alt="" style="width:100%;border-radius:12px;display:block">`; } catch { const v = $(".vwr", el); if (v) v.innerHTML = '<div class="empty">No se pudo cargar la imagen</div>'; }
+}
+async function reducir(file) {
+  const bm = await createImageBitmap(file), k = Math.min(1, 1600 / Math.max(bm.width, bm.height)), c = document.createElement("canvas");
+  c.width = Math.round(bm.width * k); c.height = Math.round(bm.height * k); c.getContext("2d").drawImage(bm, 0, 0, c.width, c.height);
+  return new Promise(r => c.toBlob(r, "image/jpeg", 0.85));
+}
+function crAddSheet() {
+  const el = sheet(`<h2 style="margin-top:0">Subir inspiración</h2><label>Fotos</label><input id="cr-f" type="file" accept="image/*" multiple>
+    <label>Etiqueta</label><select id="cr-e">${ETQ.map(e => `<option>${e}</option>`).join("")}</select>
+    <div class="btns"><button class="ghost btn" data-act="close">Cancelar</button><button class="btn" id="cr-go">Subir</button></div>`);
+  $("#cr-go", el).onclick = async () => {
+    const fs = [...$("#cr-f", el).files]; if (!fs.length) return toast("Elige alguna foto"); const et = $("#cr-e", el).value; $("#cr-go", el).disabled = true;
+    try {
+      for (let i = 0; i < fs.length; i++) { toast(`Subiendo ${i + 1} de ${fs.length}…`); const b = await reducir(fs[i]); const f = await G.insUpload(b, fs[i].name.replace(/\.[a-z0-9]+$/i, "") + ".jpg", et); st.cr.ins = [f, ...(st.cr.ins || [])]; }
+      cache("inspiracion", st.cr.ins); el.remove(); paintCreativos(); toast("Subido");
+    } catch (e) { $("#cr-go", el).disabled = false; toast("Error: " + e.message); }
+  };
+}
+
 // ---- Buscador general ----
 const nq = s => (s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 const hit = (q, ...fields) => { const h = nq(fields.join(" ")); return q.split(/\s+/).filter(Boolean).every(w => h.includes(w)); };
@@ -551,7 +610,7 @@ async function refreshSide() {
 
 function viewMas() {
   const li = (t, a, d) => `<a data-act="go" data-t="${a}"><div class="grow"><div style="font-weight:600">${t}</div><div class="muted">${d}</div></div><span class="muted">›</span></a>`;
-  main().innerHTML = `<h1>Más</h1><div class="card menu">${li("Contratos", "contratos", "Por año, con buscador")}${li("Ideas de reels", "ideas", "Lista compartida")}${li("Tareas", "tareas", "Para Marina y para ti")}${li("Ajustes", "ajustes", "Cuenta, calendarios y colores")}</div>`;
+  main().innerHTML = `<h1>Más</h1><div class="card menu">${li("Contratos", "contratos", "Por año, con buscador")}${li("Creativos", "creativos", "Oficiales e inspiración")}${li("Ideas de reels", "ideas", "Lista compartida")}${li("Tareas", "tareas", "Para Marina y para ti")}${li("Ajustes", "ajustes", "Cuenta, calendarios y colores")}</div>`;
 }
 function viewAjustes() {
   main().innerHTML = `<h1>Ajustes</h1><h2>Calendarios visibles</h2><div class="card">${st.cals.map(c => `<label class="row" style="margin:6px 0;color:var(--ink)"><input type="checkbox" style="width:auto" data-act="calvis" data-id="${esc(c.id)}" ${S.hidden.includes(c.id) ? "" : "checked"}><i style="width:10px;height:10px;border-radius:50%;background:${esc(c.backgroundColor)}"></i><span>${esc(c.summaryOverride || c.summary)}</span></label>`).join("")}</div>
@@ -560,7 +619,7 @@ function viewAjustes() {
     <h2>Personas (tareas e ideas)</h2><div class="card"><label>Persona 1</label><input id="p1" value="${esc(st.people[0] || "")}"><label>Persona 2</label><input id="p2" value="${esc(st.people[1] || "")}"><button class="btn" style="margin-top:12px" data-act="save-people">Guardar nombres</button></div>
     <h2>Cuenta</h2><div class="card"><button class="ghost btn" data-act="logout" style="width:100%">Cerrar sesión</button></div>`;
 }
-const VIEWS = { mapa: viewMapa, buscar: viewBuscar, hoy: viewHoy, cal: viewCal, bodas: viewBodas, entregas: viewEntregas, cobros: viewCobros, files: () => viewFiles(), mas: viewMas, contratos: viewContratos, ideas: viewIdeas, tareas: viewTareas, ajustes: viewAjustes };
+const VIEWS = { creativos: viewCreativos, mapa: viewMapa, buscar: viewBuscar, hoy: viewHoy, cal: viewCal, bodas: viewBodas, entregas: viewEntregas, cobros: viewCobros, files: () => viewFiles(), mas: viewMas, contratos: viewContratos, ideas: viewIdeas, tareas: viewTareas, ajustes: viewAjustes };
 
 function fail(e) {
   if (e instanceof G.AuthError) return showLogin(true);
@@ -640,6 +699,11 @@ document.addEventListener("click", async e => {
   if (act === "search") { const q = $("#q").value.trim(); return q ? viewFiles(q) : viewFiles(); }
   if (act === "fav") { const cur = st.path[st.path.length - 1]; const i = S.favs.findIndex(f => f.id === cur.id); i >= 0 ? S.favs.splice(i, 1) : S.favs.push(cur); saveS(); return viewFiles(); }
   if (act === "go") return setTab(D.t);
+  if (act === "crtab") { st.cr.tab = D.t; return viewCreativos(); }
+  if (act === "cretq") { st.cr.etq = D.e; return paintCreativos(); }
+  if (act === "cr-add") return crAddSheet();
+  if (act === "cro") { const f = (st.cr.of || []).find(x => x.id === D.id); if (f) crViewer(f, false); return; }
+  if (act === "cri") { const f = (st.cr.ins || []).find(x => x.id === D.id); if (f) crViewer(f, true); return; }
   if (act === "myear") { st.mapYear = D.y; return paintMapa(); }
   if (act === "mp") return mapaSheet(D.p, D.m);
   if (act === "ficha") { const f = (st.fichas || cache("fichas") || []).find(x => x.id === D.id); if (f) sheet(`<h2 style="margin-top:0">${esc(f.name)}</h2><p class="muted">${esc(fmtShort(f.fecha))}</p>${fichaHtml(f, esc)}<div class="btns"><button class="ghost btn" data-act="close">Cerrar</button></div>`); return; }
