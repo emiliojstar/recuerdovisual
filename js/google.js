@@ -321,9 +321,9 @@ export async function insList() {
   const p = new URLSearchParams({ q: `'${qEsc(f.id)}' in parents and trashed = false`, fields: "files(id,name,mimeType,createdTime,webViewLink,thumbnailLink,appProperties)", pageSize: "500", orderBy: "createdTime desc" });
   return ((await api(`${DRV}/files?${p}`)).files || []);
 }
-export async function insUpload(blob, name, etiqueta) {
+export async function insUpload(blob, name) {
   const f = await insFolder(true), token = await ensureToken(); if (!token) throw new AuthError("no-token");
-  const meta = { name, parents: [f.id], appProperties: { etiqueta: etiqueta || "" } }, b = "rvb" + Date.now();
+  const meta = { name, parents: [f.id] }, b = "rvb" + Date.now();
   const body = new Blob([`--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${b}\r\nContent-Type: ${blob.type || "image/jpeg"}\r\n\r\n`, blob, `\r\n--${b}--`]);
   const r = await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,mimeType,createdTime,webViewLink,thumbnailLink,appProperties", { method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "multipart/related; boundary=" + b }, body });
   const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error((d.error && d.error.message) || "Error " + r.status);
