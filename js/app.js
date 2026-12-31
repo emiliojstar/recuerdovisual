@@ -4,6 +4,7 @@ import { initPull } from "./pull.js";
 import { parseGrid, keyOf, eur } from "./bodas.js";
 import { GEO } from "./geo.js";
 import { resumen, PROV, MAIN } from "./mapa.js";
+import { DESK, initDesktop } from "./desktop.js";
 import { parseFicha, fichaFor, fichaHtml, fichaResumen, fichaPhones, parseIdeasDoc, ideaId } from "./fichas.js";
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -99,6 +100,7 @@ async function viewHoy() {
   refreshSide().catch(e => e instanceof G.AuthError && showLogin(true));
 }
 function paintHoy(events, wed, recent) {
+  if (DESK.matches) return paintHoyDesk(events, wed, recent);
   st.lastHoy = [events, wed, recent];
   remember(events); remember(wed);
   const today = sod(new Date());
@@ -126,8 +128,82 @@ function paintHoy(events, wed, recent) {
   if (rest.length) h += `<h2>Próximos días</h2>` + rest.map(x => `<div class="muted" style="margin:12px 4px 2px">${esc(fmtDay(x.d))}</div><div class="card">${x.l.map(e => evRow(e)).join("")}</div>`).join("");
   const tareas = st.tareas.filter(t => t.hecha !== "1" && t.limite && t.limite <= ymd(addDays(today, 0)));
   if (tareas.length) h += `<h2>Tareas para hoy</h2><div class="card">${tareas.map(taskRow).join("")}</div>`;
-  if (recent && recent.length) h += `<h2>Últimos archivos</h2><div class="card">${recent.slice(0, 6).map(fileRow).join("")}</div>`;
+  if (recent && recent.length) h += `<h2>Últimos archivos</h2><div class="card">${recent.slice(0, 6).map(f => fileRow(f)).join("")}</div>`;
   main().innerHTML = h + `<button class="btn fab" data-act="new-ev" aria-label="Nuevo evento">+</button>`;
+}
+
+// ---- Inicio de escritorio (solo en pantallas anchas con ratón; el móvil no pasa por aquí) ----
+const IC = {
+  box: '<path d="M3 7l9-4 9 4-9 4-9-4z"/><path d="M3 7v10l9 4 9-4V7M12 11v10"/>',
+  eur: '<circle cx="12" cy="12" r="8.500"/><path d="M15.500 9a4 4 0 1 0 0 6M8 11h5M8 13.500h5"/>',
+  wallet: '<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M16 14.500h2"/>',
+  heart: '<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.600-7 10-7 10z"/>',
+};
+const hash = s => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return h; };
+function paintHoyDesk(events, wed, recent) {
+  st.lastHoy = [events, wed, recent];
+  remember(events); remember(wed);
+  const today = sod(new Date()), hoy = ymd(today);
+  const hoyEv = events.filter(e => evOnDay(e, today));
+  const nextEv = wed.find(e => evDates(e).s >= today), xNext = excelBodas().find(x => x.fecha >= hoy);
+  const evDay = nextEv ? ymd(sod(evDates(nextEv).s)) : "9999-99-99";
+  const hero = xNext && xNext.fecha < evDay
+    ? { title: "Boda " + xNext.pareja, d: new Date(xNext.fecha + "T00:00:00"), attrs: `data-act="xbd" data-k="${esc(xNext.key)}"` }
+    : nextEv ? { title: nextEv.summary, d: evDates(nextEv).s, attrs: `data-act="boda" data-id="${esc(nextEv.id)}" data-cal="${esc(nextEv._cal)}"` } : null;
+  const bm = bodaHoy(wed);
+  const nHoy = hoyEv.length;
+  let heroH = "";
+  if (bm) heroH = modoBodaHtml(bm);
+  else if (hero) {
+    const n = Math.round((sod(hero.d) - today) / 864e5), frac = Math.max(0, Math.min(1, 1 - n / 365)), C = 2 * Math.PI * 54;
+    heroH = `<div class="card hero dk-hero rv" data-tilt ${hero.attrs} style="--i:1"><div class="ringbox"><svg class="ring" viewBox="0 0 128 128"><circle class="r0" cx="64" cy="64" r="54"/><circle class="r1" cx="64" cy="64" r="54" style="--C:${C.toFixed(1)};--off:${(C * (1 - frac)).toFixed(1)}"/></svg>
+      <div class="ring-n"><div class="big" data-count="${n}">${n}</div><div class="muted">${n === 0 ? "es hoy" : n === 1 ? "día" : "días"}</div></div></div>
+      <div class="grow hero-t"><div class="muted">Próxima boda</div><div class="hero-name">${esc(hero.title)}</div><div class="muted">${esc(fmtDay(hero.d))}</div>
+      ${(r => r ? `<div class="muted" style="margin-top:6px">${esc(r)}</div>` : "")(fichaResumen(fichaDe(ymd(hero.d), hero.title)))}</div></div>`;
+  }
+  // cifras
+  const E = st.entregas || cache("entregas") || [], pF = E.filter(x => pendStage("fotos", x.fotos)).length, pV = E.filter(x => pendStage("video", x.video)).length;
+  const bx = (st.bx && st.bx.items) || (cache("bodasx") || {}).items;
+  const late = (bx || []).filter(x => !x.paid && x.fecha < hoy && x.apagar != null), sumLate = late.reduce((s, x) => s + x.apagar, 0);
+  const fut = (bx || []).filter(x => !x.paid && x.fecha >= hoy && x.apagar != null), sumFut = fut.reduce((s, x) => s + x.apagar, 0);
+  // bodas de los próximos 12 meses (Excel + calendario, sin repetir días)
+  const mons = Array.from({ length: 12 }, (_, i) => { const d = new Date(today.getFullYear(), today.getMonth() + i, 1); return { d, k: ymd(d).slice(0, 7), n: 0 }; });
+  const seen = new Set(), prox = [];
+  excelBodas().filter(x => x.fecha >= hoy).forEach(x => { seen.add(x.fecha); prox.push({ f: x.fecha, t: x.pareja, w: x.lugar, attrs: `data-act="xbd" data-k="${esc(x.key)}"` }); });
+  wed.forEach(e => { const f = ymd(sod(evDates(e).s)); if (f < hoy || seen.has(f)) return; seen.add(f); prox.push({ f, t: e.summary, w: e.location, attrs: `data-act="boda" data-id="${esc(e.id)}" data-cal="${esc(e._cal)}"` }); });
+  prox.sort((a, b) => a.f < b.f ? -1 : 1);
+  prox.forEach(p => { const m = mons.find(m => m.k === p.f.slice(0, 7)); if (m) m.n++; });
+  const total12 = mons.reduce((s, m) => s + m.n, 0), peak = Math.max(1, ...mons.map(m => m.n));
+  const stat = (i, icon, label, big, sub, go, cls = "") => `<a class="dstat rv ${cls}" data-tilt=".5" data-lift="-5" style="--i:${i}" data-act="go" data-t="${go}"><span class="dic"><svg viewBox="0 0 24 24">${icon}</svg></span><div class="muted">${label}</div><div class="num">${big}</div><div class="s2">${sub}</div></a>`;
+  const stats = [
+    stat(2, IC.box, "Entregas pendientes", `<span data-count="${pF + pV}">${pF + pV}</span>`, `Fotos ${pF} · Vídeo ${pV}`, "entregas"),
+    stat(3, IC.eur, "Hechas sin cobrar", !bx ? "—" : late.length ? `<span data-count="${Math.round(sumLate)}" data-fmt="eur">${eur(sumLate)}</span>` : "Al día ✓", !bx ? "Abre Cobros" : late.length ? pl(late.length) : "Nada atrasado", "cobros", late.length ? "warn" : ""),
+    stat(4, IC.wallet, "Por cobrar de futuras", !bx ? "—" : `<span data-count="${Math.round(sumFut)}" data-fmt="eur">${eur(sumFut)}</span>`, !bx ? "Abre Cobros" : pl(fut.length), "cobros"),
+    stat(5, IC.heart, "Bodas, próximos 12 meses", `<span data-count="${total12}">${total12}</span>`, total12 ? "Mira el mapa" : "Nada apuntado aún", "mapa"),
+  ].join("");
+  // semana
+  const week = Array.from({ length: 7 }, (_, i) => addDays(today, i)).map((d, i) => {
+    const on = events.filter(e => evOnDay(e, d)).sort((a, b) => (a.start.date ? 0 : 1) - (b.start.date ? 0 : 1) || evDates(a).s - evDates(b).s);
+    const chips = on.slice(0, 4).map(e => { const { s, allDay } = evDates(e); return `<div class="wk-e" data-act="ev" data-id="${esc(e.id)}" data-cal="${esc(e._cal)}" style="--c:${S.colors[classify(e)]}"><i>${allDay ? "todo el día" : fmtTime(s)}</i>${esc(e.summary || "(sin título)")}</div>`; }).join("");
+    return `<div class="wk-d ${i === 0 ? "today" : ""}" style="--j:${i}"><div class="wk-h"><span>${DIAS[(d.getDay() + 6) % 7].slice(0, 3)}</span><b>${d.getDate()}</b></div>${chips || '<div class="wk-0">Libre</div>'}${on.length > 4 ? `<div class="wk-m">+${on.length - 4} más</div>` : ""}</div>`;
+  }).join("");
+  // columnas
+  const rest = Array.from({ length: 7 }, (_, i) => addDays(today, i + 1)).map(d => ({ d, l: events.filter(e => evOnDay(e, d)) })).filter(x => x.l.length);
+  const tareas = st.tareas.filter(t => t.hecha !== "1" && t.limite && t.limite <= hoy);
+  const c1 = `<h2>Hoy</h2><div class="card rv" style="--i:7">${hoyEv.length ? hoyEv.map(e => evRow(e)).join("") : '<div class="empty">Nada apuntado para hoy</div>'}</div>`
+    + (rest.length ? `<h2>Próximos días</h2>` + rest.map((x, i) => `<div class="muted dk-day">${esc(fmtDay(x.d))}</div><div class="card rv" style="--i:${8 + i}">${x.l.map(e => evRow(e)).join("")}</div>`).join("") : "")
+    + (tareas.length ? `<h2>Tareas para hoy</h2><div class="card rv" style="--i:9">${tareas.map(taskRow).join("")}</div>` : "");
+  const bars = `<div class="card rv dk-bars" style="--i:6"><div class="dk-t">Bodas · próximos 12 meses <b>${total12}</b></div><div class="mbars">${mons.map((m, i) => `<div class="mb ${m.n ? "has" : ""} ${i === 0 ? "now" : ""}" style="--h:${Math.round(m.n / peak * 100)}%;--i:${i}" title="${MESES[m.d.getMonth()]} ${m.d.getFullYear()}: ${pl(m.n)}"><b>${m.n || ""}</b><i></i><span>${MESES[m.d.getMonth()].slice(0, 3)}</span></div>`).join("")}</div></div>`;
+  const nextList = prox.length ? `<div class="card rv" style="--i:5"><div class="dk-t">Próximas bodas</div>${prox.slice(0, 5).map(p => { const d = new Date(p.f + "T00:00:00"), n = Math.round((d - today) / 864e5); return `<div class="ev" ${p.attrs}><div class="dt"><b>${d.getDate()}</b><span>${MESES[d.getMonth()].slice(0, 3)}</span></div><div class="grow"><div class="t">${esc(p.t)}</div><div class="s">${esc(p.w || "")}${p.w ? " · " : ""}${n === 0 ? "hoy" : n === 1 ? "mañana" : "en " + n + " días"}</div></div></div>`; }).join("")}</div>` : "";
+  const files = recent && recent.length ? `<div class="card rv" style="--i:10"><div class="dk-t">Últimos archivos</div>${recent.slice(0, 5).map(f => fileRow(f)).join("")}</div>` : "";
+  const h = `<div class="dk-top ${bm ? "is-bm" : ""}"><div class="dk-greet rv" style="--i:0"><div class="avs"><img src="icons/avatar-emilio.svg" alt=""><img src="icons/avatar-marina.svg" alt=""></div><h1>Hola <em>Picu</em></h1><p class="muted">${nHoy ? `${nHoy} ${nHoy === 1 ? "evento" : "eventos"} para hoy` : "Hoy no hay nada apuntado"}</p></div>${heroH}</div>
+    <div class="dk-stats">${stats}</div>
+    <div class="card dk-week rv" style="--i:6"><div class="dk-t">Esta semana</div><div class="wk">${week}</div></div>
+    <div class="dk-cols"><div class="dk-c1">${c1}</div><div class="dk-c2">${nextList}${bars}${files}</div></div>
+    <button class="btn fab" data-act="new-ev" aria-label="Nuevo evento">+</button>`;
+  const m = main(), sig = String(hash(h));
+  if (m.dataset.hoySig === sig && m.querySelector(".dk-top")) return;
+  m.innerHTML = h; m.dataset.hoySig = sig;
 }
 
 async function viewCal() {
@@ -623,6 +699,7 @@ function fail(e) {
   main().innerHTML = `<div class="banner">No he podido cargar: ${esc(e.message)}</div>`; console.error(e);
 }
 function showLogin(expired) {
+  document.body.classList.add("nologin");
   main().innerHTML = `<div class="login"><img class="logo-full" src="icons/logo-full.png" alt="Recuerdo Visual Bodas"><p class="muted">${expired ? "La sesión ha caducado." : "Entra con la cuenta de la empresa para ver el calendario y los archivos."}</p><button class="btn" data-act="login">Entrar con Google</button></div>`;
 }
 
@@ -748,13 +825,14 @@ function buildNav() { $("#tabs").innerHTML = TABS.map(([k, l, p]) => `<button da
 function animate() {
   const m = main(); if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
   m.classList.remove("anim"); void m.offsetWidth; [...m.children].forEach((el, i) => el.style.animationDelay = Math.min(i, 9) * 55 + "ms"); m.classList.add("anim");
-  m.querySelectorAll("[data-count]").forEach(el => { const n = +el.dataset.count, t0 = performance.now(); const f = t => { const k = Math.min(1, (t - t0) / 900); el.textContent = Math.round(n * (1 - Math.pow(1 - k, 3))); if (k < 1) requestAnimationFrame(f); }; requestAnimationFrame(f); });
-  setTimeout(() => m.classList.remove("anim"), 1200);
+  m.querySelectorAll("[data-count]").forEach(el => { const n = +el.dataset.count, t0 = performance.now(); const f = t => { const k = Math.min(1, (t - t0) / 900); const v = Math.round(n * (1 - Math.pow(1 - k, 3))); el.textContent = el.dataset.fmt === "eur" ? eur(v) : v; if (k < 1) requestAnimationFrame(f); }; requestAnimationFrame(f); });
+  setTimeout(() => m.classList.remove("anim"), DESK.matches ? 2800 : 1200);
 }
 function setTab(t) { st.tab = t; st.animNext = true; st.filter = "todo"; if (t !== "files") st.path = []; render(); window.scrollTo(0, 0); }
 async function render() {
   const nav = ["entregas", "cobros", "mapa"].includes(st.tab) ? "bodas" : ["hoy", "cal", "bodas", "files", "mas"].includes(st.tab) ? st.tab : "mas";
   document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.k === nav));
+  document.body.dataset.tab = st.tab; document.body.classList.remove("nologin"); document.dispatchEvent(new CustomEvent("rv:tab", { detail: st.tab }));
   const obs = new MutationObserver(() => { if (st.animNext && !main().querySelector(".skel")) { st.animNext = false; obs.disconnect(); animate(); } });
   if (st.animNext) obs.observe(main(), { childList: true });
   try { await VIEWS[st.tab](); } catch (e) { fail(e); }
@@ -762,7 +840,7 @@ async function render() {
 }
 
 async function boot() {
-  buildNav();
+  buildNav(); initDesktop(); document.addEventListener("rv:rerender", () => { if (document.body.classList.contains("nologin")) return; st.animNext = true; render(); });
   const r = await G.handleRedirect();
   if (r && !r.ok && r.error !== "state") { /* silencioso fallido */ }
   if (!(await G.ensureToken())) return showLogin(false);
